@@ -76,6 +76,25 @@ def main():
     market_trees = {}
     market_names = {"CN": "A股", "US": "美股", "HK": "港股"}
 
+    overview_page = ttk.Frame(notebook, padding=16)
+    notebook.add(overview_page, text="全球总览")
+    ttk.Label(overview_page, text="全球市场运行总览", font=("Microsoft YaHei UI", 16, "bold")).pack(anchor="w", pady=(0, 12))
+    overview_vars = {}
+    overview_grid = ttk.Frame(overview_page)
+    overview_grid.pack(fill="x", anchor="n")
+    for idx, (code, label) in enumerate([("CN", "A股"), ("US", "美股"), ("HK", "港股")]):
+        card = ttk.LabelFrame(overview_grid, text=label, padding=12)
+        card.grid(row=0, column=idx, sticky="nsew", padx=6, pady=6)
+        overview_grid.columnconfigure(idx, weight=1)
+        var = tk.StringVar(value="等待读取数据")
+        ttk.Label(card, textvariable=var, justify="left", font=("Microsoft YaHei UI", 11)).pack(anchor="w")
+        overview_vars[code] = var
+    summary_frame = ttk.LabelFrame(overview_page, text="系统数据概况", padding=12)
+    summary_frame.pack(fill="x", padx=6, pady=12)
+    overview_summary = tk.StringVar(value="正在读取本地数据……")
+    ttk.Label(summary_frame, textvariable=overview_summary, justify="left").pack(anchor="w")
+    ttk.Label(overview_page, text="统计来自本机已导入的行情数据库与观察池；未导入的数据不会被当作真实市场数据。", foreground="#666").pack(anchor="w", pady=8)
+
     for market_code, market_label in market_names.items():
         page = ttk.Frame(notebook, padding=8)
         notebook.add(page, text=market_label)
@@ -115,7 +134,23 @@ def main():
             bar_count = int(coverage["bars"].sum()) if not coverage.empty else 0
             symbol_count = len(coverage)
         except Exception:
+            coverage = pd.DataFrame()
             bar_count, symbol_count = 0, 0
+        for market_code, market_label in market_names.items():
+            p = pool[pool.market.astype(str).str.upper() == market_code] if not pool.empty else pool
+            c = coverage[coverage.market.astype(str).str.upper() == market_code] if not coverage.empty else coverage
+            status_counts = p.current_status.value_counts().to_dict() if not p.empty else {}
+            last_date = str(c.last_date.max().date()) if not c.empty and pd.notna(c.last_date.max()) else "暂无"
+            overview_vars[market_code].set(
+                f"行情股票：{len(c)} 只\n日线记录：{int(c.bars.sum()) if not c.empty else 0} 条\n"
+                f"观察池：{len(p)} 只\n买入信号：{status_counts.get('BUY_SIGNAL', 0)}\n"
+                f"接近买入：{status_counts.get('NEAR_BUY', 0)}\n关注：{status_counts.get('WATCH', 0)}\n"
+                f"最新行情日期：{last_date}"
+            )
+        overview_summary.set(
+            f"全球行情覆盖：{symbol_count} 只股票 / {bar_count} 条日线\n"
+            f"全球观察池：{len(pool)} 只\n数据目录：{user_data}"
+        )
         status_var.set(
             f"全球观察池 {len(pool)} 只 | 行情覆盖 {symbol_count} 只股票 / {bar_count} 条日线 | 数据目录：{user_data}"
         )
