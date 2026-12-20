@@ -206,6 +206,7 @@ def main():
         messagebox.showinfo("导出完成", f"观察池和历史记录已导出到：{user_data / 'exports'}")
 
     ttk.Button(bottom, text="刷新观察池", command=refresh).pack(side="left", padx=4)
+    ttk.Button(bottom, text="更新免费行情", command=update_market_data).pack(side="left", padx=4)
     ttk.Button(bottom, text="导入行情CSV", command=import_csv).pack(side="left", padx=4)
     ttk.Button(bottom, text="导入基本面CSV", command=import_fundamentals).pack(side="left", padx=4)
     ttk.Button(bottom, text="运行选股扫描", command=do_scan).pack(side="left", padx=4)
