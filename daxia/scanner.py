@@ -107,7 +107,14 @@ def scan_market(db_path,cfg,fundamentals_path=None,asof=None,watchlist=None,mark
         profiles=cfg.get("market_profiles", {})
         if market_filter in profiles:
             market_cfg=dict(cfg)
-            market_cfg.update(profiles[market_filter])
+            selected=profiles[market_filter]
+            for section in ("fundamentals","liquidity","technical","scan"):
+                if section in selected:
+                    section_values=dict(cfg.get(section, {}))
+                    section_values.update(selected[section])
+                    if section=="fundamentals":
+                        section_values["file"]=cfg.get("fundamentals", {}).get("file", section_values.get("file"))
+                    market_cfg[section]=section_values
             cfg=market_cfg
     if daily.empty: return pd.DataFrame()
     daily["date"]=pd.to_datetime(daily.date)
