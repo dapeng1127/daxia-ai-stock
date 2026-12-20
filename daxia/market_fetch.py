@@ -162,3 +162,98 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
         f"异常 {len(totals['errors'])} 项。"
     )
     return totals
+
+
+
+def _normalize_symbol_list(market: str, frame: pd.DataFrame) -> list[tuple[str, str, str | None, str | None]]:
+    """Normalize an exchange/provider listing into (market, symbol, name, currency)."""
+    if frame is None or frame.empty:
+        return []
+    x = frame.copy()
+    x.columns = [str(c).strip().lower().replace(" ", "_") for c in x.columns]
+    code_col = next((c for c in ("代码", "code", "symbol", "nasdaq_symbol", "act_symbol") if c in x.columns), None)
+    name_col = next((c for c in ("名称", "name", "security_name", "company_name") if c in x.columns), None)
+    if code_col is None:
+        raise ValueError(f"{market}股票名单缺少代码列，实际字段：{list(x.columns)}")
+    output = []
+    for _, row in x.iterrows():
+        symbol = str(row.get(code_col, "")).strip().upper()
+        if not symbol or symbol in {"NAN", "NONE", "SYMBOL"}:
+            continue
+        if market == "US":
+            if any(ch in symbol for ch in ("$", "^", "/", " ")):
+                continue
+            if symbol.endswith("W") and len(symbol) > 5:
+                continue
+        name = str(row.get(name_col, "")).strip() if name_col else ""
+        if name in {"nan", "None"}:
+            name = ""
+        currency = {"CN": "CNY", "US": "USD", "HK": "HKD"}[market]
+        output.append((market, symbol, name, currency))
+    return output
+
+
+def discover_and_register_symbols(db_path: str, market: str) -> dict:
+    """
+    Fetch currently listed symbols from public exchange/provider directories and
+    register them in symbol_master. This discovers a symbol universe; it does not
+    download prices or imply every symbol is currently tradable.
+    """
+    market = str(market).strip().upper()
+    if market not in {"CN", "US", "HK"}:
+        raise ValueError("市场筛选仅支持 CN/US/HK")
+    if market == "CN":
+        import akshare as ak
+        frame = ak.stock_info_a_code_name()
+        entries = _normalize_symbol_list("CN", frame)
+        source = "AKShare A-share code list"
+    elif market == "HK":
+        import akshare as ak
+        frame = ak.stock_hk_spot_em()
+        entries = _normalize_symbol_list("HK", frame)
+        source = "AKShare Hong Kong spot listing"
+    else:
+        from io import StringIO
+        from urllib.request import Request, urlopen
+        urls = [
+            "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt",
+            "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt",
+        ]
+        frames = []
+        for url in urls:
+            request = Request(url, headers={"User-Agent": "DaxiaAI market-universe discovery"})
+            with urlopen(request, timeout=25) as response:
+                frames.append(pd.read_csv(StringIO(response.read().decode("utf-8-sig")), sep="|"))
+        entries = []
+        for frame in frames:
+            frame.columns = [str(c).strip().lower().replace(" ", "_") for c in frame.columns]
+            symbol_col = next((c for c in ("nasdaq_symbol", "act_symbol") if c in frame.columns), None)
+            name_col = next((c for c in ("security_name",) if c in frame.columns), None)
+            test_col = next((c for c in ("test_issue",) if c in frame.columns), None)
+            if symbol_col is None:
+                continue
+            if test_col:
+                frame = frame[frame[test_col].astype(str).str.upper().isin(["N", "0", "FALSE"])]
+            entries.extend(_normalize_symbol_list("US", frame.rename(columns={symbol_col: "symbol", name_col: "name"} if name_col else {symbol_col: "symbol"})))
+        source = "Nasdaq Trader symbol directories"
+
+    con = connect(db_path)
+    try:
+        before = con.execute("SELECT COUNT(*) FROM symbol_master WHERE market=?", (market,)).fetchone()[0]
+        con.executemany(
+            """INSERT INTO symbol_master(market,symbol,company_name,currency,active)
+               VALUES(?,?,?,?,1)
+               ON CONFLICT(market,symbol) DO UPDATE SET
+                 company_name=COALESCE(NULLIF(excluded.company_name,''),symbol_master.company_name),
+                 currency=excluded.currency, active=1""",
+            entries,
+        )
+        con.commit()
+        after = con.execute("SELECT COUNT(*) FROM symbol_master WHERE market=?", (market,)).fetchone()[0]
+    finally:
+        con.close()
+    return {
+        "market": market, "source": source, "discovered": len(entries),
+        "new_symbols": max(0, after - before), "registered_total": after,
+        "message": f"{market}名单发现完成：获取 {len(entries)} 条，新增 {max(0, after-before)} 只，当前登记 {after} 只。来源：{source}。"
+    }
