@@ -7,7 +7,7 @@ ROOT = Path(SPECPATH).resolve().parent
 datas = []
 binaries = []
 hiddenimports = []
-for package in ["pandas", "numpy"]:
+for package in ["pandas", "numpy", "yfinance", "akshare"]:
     d, b, h = collect_all(package)
     datas += d
     binaries += b
@@ -19,7 +19,7 @@ a = Analysis(
     
     binaries=binaries,
     datas=datas,
-    hiddenimports=hiddenimports,
+    hiddenimports=hiddenimports + ["yfinance", "akshare"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
