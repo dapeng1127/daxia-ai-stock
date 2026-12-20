@@ -94,4 +94,14 @@ assert "market_filter=None" in scanner_source
 assert 'daily.market.astype(str).str.upper()==market_filter' in scanner_source
 assert '"yfinance", "akshare"' in spec_source
 
+# Offline unit tests for the three market symbol-list normalizers.
+from daxia.market_fetch import _normalize_symbol_list
+
+cn = _normalize_symbol_list("CN", pd.DataFrame([{"代码": "600000", "名称": "浦发银行"}]))
+hk = _normalize_symbol_list("HK", pd.DataFrame([{"代码": "00700", "名称": "腾讯控股"}]))
+us = _normalize_symbol_list("US", pd.DataFrame([{"symbol": "AAPL", "name": "Apple Inc."}]))
+assert cn == [("CN", "600000", "浦发银行", "CNY")]
+assert hk == [("HK", "00700", "腾讯控股", "HKD")]
+assert us == [("US", "AAPL", "Apple Inc.", "USD")]
+
 print("Automatic market updater integration validation passed.")
