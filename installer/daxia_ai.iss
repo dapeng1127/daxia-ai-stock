@@ -1,5 +1,5 @@
 #define MyAppName "大侠AI全球选股系统"
-#define MyAppVersion "3.2.0"
+#define MyAppVersion "3.5.0"
 [Setup]
 AppId={{A5A23E41-7E10-4DA5-91F1-32B65E80D320}
 AppName={#MyAppName}
@@ -18,6 +18,7 @@ UninstallDisplayIcon={app}\DaxiaAI.exe
 [Files]
 Source: "..\dist\DaxiaAI.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\config.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\VERSION"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 Name: "{localappdata}\DaxiaAI"
