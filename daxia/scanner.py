@@ -75,7 +75,7 @@ def latest_fundamental(fundamentals,market,symbol,asof,cfg):
     cur=f.iloc[-1]
     # Compare with the same fiscal quarter one year earlier, not the immediately
     # preceding quarter. Comparing Q2 with Q1 would mislabel QoQ as YoY.
-    period_match = re.fullmatch(r"(\\d{4})Q([1-4])", str(cur.report_period).upper())
+    period_match = re.fullmatch(r"(\d{4})Q([1-4])", str(cur.report_period).upper())
     if not period_match:
         return {"fundamental_pass":False,"fundamental_reason":"报告期格式无法识别，需使用YYYYQn格式"}
     prior_period = f"{int(period_match.group(1))-1}Q{period_match.group(2)}"
