@@ -42,3 +42,15 @@ Windows构建电脑需要Python 3.11和Inno Setup 6，运行`installer/build_win
 - Yahoo Finance 不提供本模块所需的可靠成交额字段，因此美股、港股的成交额过滤仍按现有保守配置处理；不得把估算成交额冒充供应商实测值。
 - 免费数据源可能限流、延迟或临时不可用；更新结果应检查异常清单与最后交易日期。该功能不代表实时行情。
 - 当前版本仅提供手动触发增量更新；自动定时任务、完整股票池自动发现和基本面自动抓取尚未实现。
+
+
+## V3.5 free market data updater (incremental)
+
+- Adds a desktop action to update symbols already present in the local symbol master.
+- US/HK daily bars are fetched through yfinance (Yahoo Finance); A-share daily bars through AKShare's Eastmoney endpoint.
+- Uses the latest stored date with a short overlap window, then upserts by market/symbol/date to avoid duplicate bars.
+- Records provider/source and adjustment convention in imported rows.
+- This is not full-universe discovery: users must first establish the symbol list by importing data.
+- Provider availability, rate limits, ticker formatting, and regional coverage can vary. A failed provider request is reported per symbol and is not represented as valid data.
+- US/HK turnover is not supplied by this path; with the current strict liquidity setting, those symbols may remain ineligible until verified turnover data is available. No estimated turnover is fabricated.
+- This feature is an initial incremental updater, not a background scheduler or real-time feed. The Windows build must pass the Actions validation and be installed/tested before release.
