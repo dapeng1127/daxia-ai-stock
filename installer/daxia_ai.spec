@@ -1,5 +1,8 @@
 # PyInstaller one-file Windows GUI application.
 from PyInstaller.utils.hooks import collect_all
+from pathlib import Path
+
+ROOT = Path(SPECPATH).resolve().parent.parent
 
 datas = []
 binaries = []
@@ -11,8 +14,9 @@ for package in ["pandas", "numpy"]:
     hiddenimports += h
 
 a = Analysis(
-    ["main.py"],
-    pathex=["."],
+    [str(ROOT / "main.py")],
+    pathex=[str(ROOT)],
+    
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
