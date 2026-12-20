@@ -149,4 +149,12 @@ assert 'text="基本面数据"' in desktop_source
 assert 'fundamentals_path = user_data / "fundamentals.csv"' in desktop_source
 assert "缺少去年同期报告" in scanner_source
 
+# UI regression: dedicated fundamentals workspace must be present in the desktop client.
+assert 'text="基本面数据"' in desktop_source
+assert "fundamentals_tree" in desktop_source and "fundamentals_path" in desktop_source
+# A missing prior-year quarter must fail closed rather than use the immediately previous quarter.
+missing_yoy = latest_fundamental(fund_rows[fund_rows.report_period != "2024Q1"], "US", "TEST", pd.Timestamp("2025-06-01"), fund_cfg)
+assert missing_yoy["fundamental_pass"] is False
+assert "缺少去年同期报告" in missing_yoy["fundamental_reason"]
+
 print("Automatic market updater integration validation passed.")
