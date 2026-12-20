@@ -59,3 +59,27 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError("空CSV应当被拒绝并给出明确错误")
 
 print("Release source and CSV import validation passed.")
+
+
+# Regression test: automatic updater must fail safely without a seeded symbol universe.
+from daxia.market_data import connect
+from daxia.market_fetch import update_existing_symbols
+
+with tempfile.TemporaryDirectory() as tmp:
+    db_path = Path(tmp) / "empty.sqlite3"
+    con = connect(db_path)
+    con.close()
+    result = update_existing_symbols(str(db_path))
+    assert result["symbols"] == 0
+    assert result["updated_symbols"] == 0
+    assert "股票名单为空" in result["message"]
+    assert not result["errors"]
+
+# Desktop integration and packaging must include the updater and its providers.
+desktop_source = (ROOT / "daxia" / "desktop.py").read_text(encoding="utf-8")
+spec_source = (ROOT / "installer" / "daxia_ai.spec").read_text(encoding="utf-8")
+assert 'text="更新免费行情"' in desktop_source
+assert "update_existing_symbols" in desktop_source
+assert '"yfinance", "akshare"' in spec_source
+
+print("Automatic market updater integration validation passed.")
