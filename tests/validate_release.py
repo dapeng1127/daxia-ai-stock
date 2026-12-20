@@ -125,4 +125,24 @@ assert fund_result["fundamental_pass"] is True
 assert abs(fund_result["revenue_growth"] - 0.25) < 1e-9
 assert abs(fund_result["net_income_growth"] - 0.5) < 1e-9
 
+# Offline SEC parser regression: keep latest filed discrete quarter, exclude annual and YTD totals.
+from daxia.fundamentals_fetch import parse_companyfacts
+fake_sec = {"facts":{"us-gaap":{
+ "Revenues":{"units":{"USD":[
+  {"form":"10-Q","start":"2025-01-01","end":"2025-03-31","filed":"2025-05-01","val":100},
+  {"form":"10-Q","start":"2025-01-01","end":"2025-03-31","filed":"2025-05-15","val":105},
+  {"form":"10-Q","start":"2025-01-01","end":"2025-06-30","filed":"2025-08-01","val":240},
+  {"form":"10-K","start":"2025-01-01","end":"2025-12-31","filed":"2026-02-01","val":500}
+ ]}},
+ "NetIncomeLoss":{"units":{"USD":[{"form":"10-Q","start":"2025-01-01","end":"2025-03-31","filed":"2025-05-01","val":20}]}},
+ "OperatingIncomeLoss":{"units":{"USD":[{"form":"10-Q","start":"2025-01-01","end":"2025-03-31","filed":"2025-05-01","val":25}]}},
+ "NetCashProvidedByUsedInOperatingActivities":{"units":{"USD":[{"form":"10-Q","start":"2025-01-01","end":"2025-03-31","filed":"2025-05-01","val":30}]}},
+ "Assets":{"units":{"USD":[{"form":"10-Q","end":"2025-03-31","filed":"2025-05-01","val":500}]}}
+}}}
+sec_rows = parse_companyfacts("320193","AAPL",fake_sec)
+assert len(sec_rows) == 1 and sec_rows[0]["report_period"] == "2025Q1"
+assert sec_rows[0]["revenue"] == 105 and sec_rows[0]["total_assets"] == 500
+assert sec_rows[0]["filing_date"] == "2025-05-15"
+assert sec_rows[0]["currency"] == "USD" and sec_rows[0]["source"] == "SEC CompanyFacts (US-GAAP)"
+
 print("Automatic market updater integration validation passed.")
