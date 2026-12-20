@@ -1,3 +1,5 @@
 pandas>=2.2.0
 numpy>=1.26.0
-pyinstaller>=6.10.0\nyfinance>=0.2.54\nakshare>=1.16.0\n
+pyinstaller>=6.10.0
+yfinance>=0.2.54
+akshare>=1.16.0
