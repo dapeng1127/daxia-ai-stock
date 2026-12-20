@@ -78,7 +78,9 @@ with tempfile.TemporaryDirectory() as tmp:
 # Desktop integration and packaging must include the updater and its providers.
 desktop_source = (ROOT / "daxia" / "desktop.py").read_text(encoding="utf-8")
 spec_source = (ROOT / "installer" / "daxia_ai.spec").read_text(encoding="utf-8")
-assert 'text="更新免费行情"' in desktop_source
+assert all(label in desktop_source for label in ["A股", "美股", "港股"])
+assert "更新{market_label}行情" in desktop_source
+assert "update_existing_symbols" in desktop_source
 assert "update_existing_symbols" in desktop_source
 assert '"yfinance", "akshare"' in spec_source
 
