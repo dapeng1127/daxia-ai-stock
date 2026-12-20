@@ -65,30 +65,50 @@ def main():
     status_var = tk.StringVar()
     ttk.Label(bar, textvariable=status_var).pack(side="left")
 
-    table_frame = ttk.Frame(root, padding=12)
-    table_frame.pack(fill="both", expand=True)
+    notebook = ttk.Notebook(root)
+    notebook.pack(fill="both", expand=True, padx=12, pady=8)
     cols = ("market", "symbol", "current_status", "score", "last_seen", "last_close", "reason")
-    tree = ttk.Treeview(table_frame, columns=cols, show="headings")
     labels = {"market": "市场", "symbol": "代码", "current_status": "状态", "score": "评分",
               "last_seen": "最近扫描", "last_close": "最新收盘价", "reason": "未通过条件"}
     widths = {"market": 70, "symbol": 110, "current_status": 110, "score": 70,
               "last_seen": 120, "last_close": 120, "reason": 390}
-    for c in cols:
-        tree.heading(c, text=labels[c])
-        tree.column(c, width=widths[c], anchor="center" if c != "reason" else "w")
-    y = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
-    tree.configure(yscrollcommand=y.set)
-    tree.pack(side="left", fill="both", expand=True)
-    y.pack(side="right", fill="y")
+    market_pages = {}
+    market_trees = {}
+    market_names = {"CN": "A股", "US": "美股", "HK": "港股"}
+
+    for market_code, market_label in market_names.items():
+        page = ttk.Frame(notebook, padding=8)
+        notebook.add(page, text=market_label)
+        page_bar = ttk.Frame(page)
+        page_bar.pack(fill="x", pady=(0, 8))
+        page_status = tk.StringVar(value=f"{market_label}观察池")
+        ttk.Label(page_bar, textvariable=page_status).pack(side="left")
+        ttk.Button(page_bar, text=f"更新{market_label}行情", command=lambda m=market_code: update_market_data(m)).pack(side="right", padx=4)
+        table_frame = ttk.Frame(page)
+        table_frame.pack(fill="both", expand=True)
+        tree = ttk.Treeview(table_frame, columns=cols, show="headings")
+        for c in cols:
+            tree.heading(c, text=labels[c])
+            tree.column(c, width=widths[c], anchor="center" if c != "reason" else "w")
+        y = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=y.set)
+        tree.pack(side="left", fill="both", expand=True)
+        y.pack(side="right", fill="y")
+        market_pages[market_code] = (page, page_status)
+        market_trees[market_code] = tree
+
     bottom = ttk.Frame(root, padding=12)
     bottom.pack(fill="x")
 
     def refresh():
-        for item in tree.get_children():
-            tree.delete(item)
         pool = get_pool(cfg["observation_pool"]["database"])
-        for _, row in pool.iterrows():
-            tree.insert("", "end", values=tuple(row.get(c, "") for c in cols))
+        for market_code, tree in market_trees.items():
+            for item in tree.get_children():
+                tree.delete(item)
+            subset = pool[pool.market.astype(str).str.upper() == market_code] if not pool.empty else pool
+            for _, row in subset.iterrows():
+                tree.insert("", "end", values=tuple(row.get(c, "") for c in cols))
+            market_pages[market_code][1].set(f"{market_names[market_code]}观察池：{len(subset)} 只")
         try:
             coverage = coverage_report(str(db))
             bar_count = int(coverage["bars"].sum()) if not coverage.empty else 0
@@ -96,7 +116,7 @@ def main():
         except Exception:
             bar_count, symbol_count = 0, 0
         status_var.set(
-            f"观察池 {len(pool)} 只 | 行情 {symbol_count} 只股票 / {bar_count} 条日线 | 数据目录：{user_data}"
+            f"全球观察池 {len(pool)} 只 | 行情覆盖 {symbol_count} 只股票 / {bar_count} 条日线 | 数据目录：{user_data}"
         )
 
     def do_scan():
@@ -122,19 +142,19 @@ def main():
         status_var.set("正在扫描，请稍候……")
         threading.Thread(target=worker, daemon=True).start()
 
-    def update_market_data():
+    def update_market_data(market_code=None):
         def worker():
             try:
                 from daxia.market_fetch import update_existing_symbols
-                root.after(0, lambda: status_var.set("正在连接免费行情数据源，更新已有股票……"))
-                result = update_existing_symbols(str(db))
+                root.after(0, lambda: status_var.set("正在更新所选市场行情……"))
+                result = update_existing_symbols(str(db), market_filter=market_code)
                 def done():
                     refresh()
                     errors = result.get("errors", [])
                     detail = result.get("message", "")
                     if errors:
                         detail += "\n\n部分异常（最多显示前10项）：\n" + "\n".join(errors[:10])
-                    messagebox.showinfo("行情更新完成", detail)
+                    messagebox.showinfo("市场行情更新完成", detail)
                 root.after(0, done)
             except Exception as exc:
                 root.after(0, lambda msg=str(exc): messagebox.showerror("行情更新失败", msg))
@@ -206,7 +226,6 @@ def main():
         messagebox.showinfo("导出完成", f"观察池和历史记录已导出到：{user_data / 'exports'}")
 
     ttk.Button(bottom, text="刷新观察池", command=refresh).pack(side="left", padx=4)
-    ttk.Button(bottom, text="更新免费行情", command=update_market_data).pack(side="left", padx=4)
     ttk.Button(bottom, text="导入行情CSV", command=import_csv).pack(side="left", padx=4)
     ttk.Button(bottom, text="导入基本面CSV", command=import_fundamentals).pack(side="left", padx=4)
     ttk.Button(bottom, text="运行选股扫描", command=do_scan).pack(side="left", padx=4)
