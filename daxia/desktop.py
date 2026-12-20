@@ -2,7 +2,7 @@ from __future__ import annotations
 import sys, json, threading, shutil
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, simpledialog
 import pandas as pd
 
 
@@ -104,6 +104,8 @@ def main():
         ttk.Label(page_bar, textvariable=page_status).pack(side="left")
         ttk.Button(page_bar, text=f"更新{market_label}行情", command=lambda m=market_code: update_market_data(m)).pack(side="right", padx=4)
         ttk.Button(page_bar, text=f"发现{market_label}股票", command=lambda m=market_code: discover_market(m)).pack(side="right", padx=4)
+        if market_code == "US":
+            ttk.Button(page_bar, text="自动采集美股基本面", command=fetch_us_fundamentals).pack(side="right", padx=4)
         ttk.Button(page_bar, text=f"扫描{market_label}", command=lambda m=market_code: do_scan(m)).pack(side="right", padx=4)
         table_frame = ttk.Frame(page)
         table_frame.pack(fill="both", expand=True)
@@ -177,6 +179,28 @@ def main():
             finally:
                 root.after(0, refresh)
         status_var.set("正在扫描，请稍候……")
+        threading.Thread(target=worker, daemon=True).start()
+
+    def fetch_us_fundamentals():
+        email = simpledialog.askstring("SEC数据访问联系信息", "请输入公司/项目联系邮箱（SEC公开数据访问要求）：", parent=root)
+        if not email:
+            return
+        def worker():
+            try:
+                from daxia.fundamentals_fetch import fetch_us_fundamentals as fetcher
+                root.after(0, lambda: status_var.set("正在从SEC公开申报采集美股基本面……"))
+                result = fetcher(str(db), str(user_data / "fundamentals.csv"), contact_email=email)
+                def done():
+                    refresh()
+                    detail = result["message"]
+                    if result.get("errors"):
+                        detail += "\\n\\n异常示例：\\n" + "\\n".join(result["errors"][:8])
+                    messagebox.showinfo("美股基本面采集完成", detail)
+                root.after(0, done)
+            except Exception as exc:
+                root.after(0, lambda msg=str(exc): messagebox.showerror("美股基本面采集失败", msg))
+            finally:
+                root.after(0, refresh)
         threading.Thread(target=worker, daemon=True).start()
 
     def discover_market(market_code):
