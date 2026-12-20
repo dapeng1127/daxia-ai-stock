@@ -54,3 +54,10 @@ Windows构建电脑需要Python 3.11和Inno Setup 6，运行`installer/build_win
 - Provider availability, rate limits, ticker formatting, and regional coverage can vary. A failed provider request is reported per symbol and is not represented as valid data.
 - US/HK turnover is not supplied by this path; with the current strict liquidity setting, those symbols may remain ineligible until verified turnover data is available. No estimated turnover is fabricated.
 - This feature is an initial incremental updater, not a background scheduler or real-time feed. The Windows build must pass the Actions validation and be installed/tested before release.
+
+
+## V3.5 免费行情更新模块（开发中）
+- 桌面端提供“更新免费行情”入口，针对已导入到本地股票名单的标的进行增量更新。
+- 美股/港股通过 Yahoo Finance（yfinance）获取复权日线；A股通过 AKShare 东方财富接口获取前复权日线。
+- 本功能不代表实时行情，也不自动发现全市场证券名单；数据源不可用或标的缺失时会记录异常，不以估算成交额冒充供应商真实成交额。
+- 自动更新功能仍需在 Windows 安装包及真实市场数据环境完成验收。
