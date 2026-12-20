@@ -103,12 +103,17 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
     })
 
 
-def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds: float = 0.4) -> dict:
+def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds: float = 0.4, market_filter: str | None = None) -> dict:
     """
     Incrementally update symbols already present in symbol_master.
     It intentionally does not claim to discover the complete global listed universe.
     """
     symbols = _symbols(db_path)
+    if market_filter:
+        market_filter = market_filter.strip().upper()
+        if market_filter not in {"CN", "US", "HK"}:
+            raise ValueError("市场筛选仅支持 CN/US/HK")
+        symbols = [item for item in symbols if item[0] == market_filter]
     if not symbols:
         return {
             "symbols": 0, "updated_symbols": 0, "rows_inserted": 0,
