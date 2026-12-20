@@ -12,6 +12,7 @@ modules = [
     ROOT / "daxia" / "alerts.py",
     ROOT / "daxia" / "observer.py",
     ROOT / "daxia" / "desktop.py",
+    ROOT / "daxia" / "market_fetch.py",
 ]
 for module in modules:
     py_compile.compile(str(module), doraise=True)
