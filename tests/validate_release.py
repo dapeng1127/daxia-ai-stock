@@ -110,4 +110,19 @@ assert cn == [("CN", "600000", "浦发银行", "CNY")]
 assert hk == [("HK", "00700", "腾讯控股", "HKD")]
 assert us == [("US", "AAPL", "Apple Inc.", "USD")]
 
+
+# Fundamentals growth must compare with the same quarter in the prior year.
+from daxia.scanner import latest_fundamental
+fund_rows = pd.DataFrame([
+    {"market":"US","symbol":"TEST","report_period":"2024Q1","filing_date":"2024-05-01","revenue":100,"net_income":10,"operating_income":15,"operating_cash_flow":12},
+    {"market":"US","symbol":"TEST","report_period":"2024Q4","filing_date":"2025-02-01","revenue":180,"net_income":20,"operating_income":25,"operating_cash_flow":22},
+    {"market":"US","symbol":"TEST","report_period":"2025Q1","filing_date":"2025-05-01","revenue":125,"net_income":15,"operating_income":18,"operating_cash_flow":14},
+])
+fund_cfg = {"fundamentals":{"minimum_revenue_yoy":0,"minimum_net_income_yoy":0,
+    "require_operating_income_positive":True,"require_operating_cash_flow_positive":False}}
+fund_result = latest_fundamental(fund_rows,"US","TEST",pd.Timestamp("2025-06-01"),fund_cfg)
+assert fund_result["fundamental_pass"] is True
+assert abs(fund_result["revenue_growth"] - 0.25) < 1e-9
+assert abs(fund_result["net_income_growth"] - 0.5) < 1e-9
+
 print("Automatic market updater integration validation passed.")
