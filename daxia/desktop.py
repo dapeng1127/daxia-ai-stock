@@ -120,10 +120,47 @@ def main():
         market_pages[market_code] = (page, page_status)
         market_trees[market_code] = tree
 
+    # Dedicated fundamentals workspace, separate from the three market watchlists.
+    fundamentals_page = ttk.Frame(notebook, padding=8)
+    notebook.add(fundamentals_page, text="基本面数据")
+    fundamentals_bar = ttk.Frame(fundamentals_page)
+    fundamentals_bar.pack(fill="x", pady=(0, 8))
+    fundamentals_status = tk.StringVar(value="基本面数据：等待读取")
+    ttk.Label(fundamentals_bar, textvariable=fundamentals_status).pack(side="left")
+    fundamentals_cols = ("market", "symbol", "report_period", "filing_date", "revenue", "operating_income", "net_income", "operating_cash_flow", "total_debt", "total_assets", "currency")
+    fundamentals_labels = {"market":"市场", "symbol":"代码", "report_period":"报告期", "filing_date":"披露日期", "revenue":"营业收入", "operating_income":"营业利润", "net_income":"净利润", "operating_cash_flow":"经营现金流", "total_debt":"总负债", "total_assets":"总资产", "currency":"币种"}
+    fundamentals_widths = {"market":65, "symbol":90, "report_period":90, "filing_date":100, "revenue":120, "operating_income":120, "net_income":120, "operating_cash_flow":130, "total_debt":120, "total_assets":120, "currency":65}
+    fundamentals_frame = ttk.Frame(fundamentals_page)
+    fundamentals_frame.pack(fill="both", expand=True)
+    fundamentals_tree = ttk.Treeview(fundamentals_frame, columns=fundamentals_cols, show="headings")
+    for col in fundamentals_cols:
+        fundamentals_tree.heading(col, text=fundamentals_labels[col])
+        fundamentals_tree.column(col, width=fundamentals_widths[col], anchor="center")
+    fundamentals_y = ttk.Scrollbar(fundamentals_frame, orient="vertical", command=fundamentals_tree.yview)
+    fundamentals_x = ttk.Scrollbar(fundamentals_page, orient="horizontal", command=fundamentals_tree.xview)
+    fundamentals_tree.configure(yscrollcommand=fundamentals_y.set, xscrollcommand=fundamentals_x.set)
+    fundamentals_tree.pack(side="left", fill="both", expand=True)
+    fundamentals_y.pack(side="right", fill="y")
+    fundamentals_x.pack(fill="x")
+    ttk.Label(fundamentals_page, text="数据文件：fundamentals.csv；数据来源与原始链接保存在文件中。当前自动采集仅接入美股SEC公开申报。", foreground="#666").pack(anchor="w", pady=(6, 0))
+
     bottom = ttk.Frame(root, padding=12)
     bottom.pack(fill="x")
 
     def refresh():
+        for item in fundamentals_tree.get_children():
+            fundamentals_tree.delete(item)
+        fundamentals_path = user_data / "fundamentals.csv"
+        if fundamentals_path.exists():
+            try:
+                fundamentals_df = pd.read_csv(fundamentals_path, encoding="utf-8-sig").fillna("")
+                for _, record in fundamentals_df.iterrows():
+                    fundamentals_tree.insert("", "end", values=tuple(record.get(col, "") for col in fundamentals_cols))
+                fundamentals_status.set(f"基本面数据：{len(fundamentals_df)} 条记录（本地缓存）")
+            except Exception as exc:
+                fundamentals_status.set(f"基本面数据读取失败：{exc}")
+        else:
+            fundamentals_status.set("基本面数据：暂无本地记录，请先在美股页面执行自动采集")
         pool = get_pool(cfg["observation_pool"]["database"])
         for market_code, tree in market_trees.items():
             for item in tree.get_children():
