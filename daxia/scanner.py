@@ -104,6 +104,11 @@ def scan_market(db_path,cfg,fundamentals_path=None,asof=None,watchlist=None,mark
         if market_filter not in {"CN","US","HK"}:
             raise ValueError("市场筛选仅支持 CN/US/HK")
         daily=daily[daily.market.astype(str).str.upper()==market_filter]
+        profiles=cfg.get("market_profiles", {})
+        if market_filter in profiles:
+            market_cfg=dict(cfg)
+            market_cfg.update(profiles[market_filter])
+            cfg=market_cfg
     if daily.empty: return pd.DataFrame()
     daily["date"]=pd.to_datetime(daily.date)
     asof=pd.Timestamp(asof) if asof else daily.date.max()
