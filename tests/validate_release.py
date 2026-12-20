@@ -13,6 +13,7 @@ modules = [
     ROOT / "daxia" / "observer.py",
     ROOT / "daxia" / "desktop.py",
     ROOT / "daxia" / "market_fetch.py",
+    ROOT / "daxia" / "fundamentals_fetch.py",
 ]
 for module in modules:
     py_compile.compile(str(module), doraise=True)
@@ -84,6 +85,11 @@ assert "update_existing_symbols" in desktop_source
 assert "发现{market_label}股票" in desktop_source
 market_fetch_source = (ROOT / "daxia" / "market_fetch.py").read_text(encoding="utf-8")
 assert "discover_and_register_symbols" in market_fetch_source
+fundamentals_source = (ROOT / "daxia" / "fundamentals_fetch.py").read_text(encoding="utf-8")
+assert "fetch_us_fundamentals" in fundamentals_source
+assert "data.sec.gov/api/xbrl/companyfacts" in fundamentals_source
+assert "自动采集美股基本面" in desktop_source
+assert "contact_email" in fundamentals_source
 assert "nasdaqtrader.com/dynamic/SymDir" in market_fetch_source
 assert "stock_info_a_code_name" in market_fetch_source
 assert "stock_hk_spot_em" in market_fetch_source
