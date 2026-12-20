@@ -97,8 +97,13 @@ def latest_fundamental(fundamentals,market,symbol,asof,cfg):
       "fundamental_report_period":str(cur.report_period),
       "fundamental_filing_date":cur.filing_date.date().isoformat()}
 
-def scan_market(db_path,cfg,fundamentals_path=None,asof=None,watchlist=None):
+def scan_market(db_path,cfg,fundamentals_path=None,asof=None,watchlist=None,market_filter=None):
     daily=load_daily(db_path)
+    if market_filter:
+        market_filter=str(market_filter).strip().upper()
+        if market_filter not in {"CN","US","HK"}:
+            raise ValueError("市场筛选仅支持 CN/US/HK")
+        daily=daily[daily.market.astype(str).str.upper()==market_filter]
     if daily.empty: return pd.DataFrame()
     daily["date"]=pd.to_datetime(daily.date)
     asof=pd.Timestamp(asof) if asof else daily.date.max()
