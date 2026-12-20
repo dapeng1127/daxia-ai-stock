@@ -145,4 +145,8 @@ assert sec_rows[0]["revenue"] == 105 and sec_rows[0]["total_assets"] == 500
 assert sec_rows[0]["filing_date"] == "2025-05-15"
 assert sec_rows[0]["currency"] == "USD" and sec_rows[0]["source"] == "SEC CompanyFacts (US-GAAP)"
 
+assert 'text="基本面数据"' in desktop_source
+assert 'fundamentals_path = user_data / "fundamentals.csv"' in desktop_source
+assert "缺少去年同期报告" in scanner_source
+
 print("Automatic market updater integration validation passed.")
