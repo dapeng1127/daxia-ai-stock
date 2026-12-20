@@ -122,6 +122,26 @@ def main():
         status_var.set("正在扫描，请稍候……")
         threading.Thread(target=worker, daemon=True).start()
 
+    def update_market_data():
+        def worker():
+            try:
+                from daxia.market_fetch import update_existing_symbols
+                root.after(0, lambda: status_var.set("正在连接免费行情数据源，更新已有股票……"))
+                result = update_existing_symbols(str(db))
+                def done():
+                    refresh()
+                    errors = result.get("errors", [])
+                    detail = result.get("message", "")
+                    if errors:
+                        detail += "\\n\\n部分异常（最多显示前10项）：\\n" + "\\n".join(errors[:10])
+                    messagebox.showinfo("行情更新完成", detail)
+                root.after(0, done)
+            except Exception as exc:
+                root.after(0, lambda msg=str(exc): messagebox.showerror("行情更新失败", msg))
+            finally:
+                root.after(0, refresh)
+        threading.Thread(target=worker, daemon=True).start()
+
     def import_csv():
         path = filedialog.askopenfilename(
             title="选择标准化行情CSV",
