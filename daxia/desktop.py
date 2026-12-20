@@ -133,7 +133,7 @@ def main():
                     errors = result.get("errors", [])
                     detail = result.get("message", "")
                     if errors:
-                        detail += "\\n\\n部分异常（最多显示前10项）：\\n" + "\\n".join(errors[:10])
+                        detail += "\n\n部分异常（最多显示前10项）：\n" + "\n".join(errors[:10])
                     messagebox.showinfo("行情更新完成", detail)
                 root.after(0, done)
             except Exception as exc:
