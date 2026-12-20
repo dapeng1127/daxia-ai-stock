@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 import json
 from pathlib import Path
 import numpy as np
@@ -71,8 +72,17 @@ def latest_fundamental(fundamentals,market,symbol,asof,cfg):
     f=f[f.filing_date<=pd.Timestamp(asof)].sort_values(["report_period","filing_date"])
     if f.empty: return {"fundamental_pass":False,"fundamental_reason":"截至扫描日没有已披露财报"}
     f=f.drop_duplicates("report_period",keep="last")
-    if len(f)<2: return {"fundamental_pass":False,"fundamental_reason":"至少需要两个可比报告期"}
-    cur=f.iloc[-1]; prev=f.iloc[-2]
+    cur=f.iloc[-1]
+    # Compare with the same fiscal quarter one year earlier, not the immediately
+    # preceding quarter. Comparing Q2 with Q1 would mislabel QoQ as YoY.
+    period_match = re.fullmatch(r"(\\d{4})Q([1-4])", str(cur.report_period).upper())
+    if not period_match:
+        return {"fundamental_pass":False,"fundamental_reason":"报告期格式无法识别，需使用YYYYQn格式"}
+    prior_period = f"{int(period_match.group(1))-1}Q{period_match.group(2)}"
+    prior = f[f.report_period.astype(str).str.upper() == prior_period]
+    if prior.empty:
+        return {"fundamental_pass":False,"fundamental_reason":f"缺少去年同期报告 {prior_period}，无法计算同比"}
+    prev=prior.iloc[-1]
     def growth(a,b):
         try:
             if pd.isna(a) or pd.isna(b) or float(b)==0: return np.nan
