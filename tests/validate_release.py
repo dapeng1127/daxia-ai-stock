@@ -81,6 +81,12 @@ spec_source = (ROOT / "installer" / "daxia_ai.spec").read_text(encoding="utf-8")
 assert all(label in desktop_source for label in ["A股", "美股", "港股"])
 assert "更新{market_label}行情" in desktop_source
 assert "update_existing_symbols" in desktop_source
+assert "发现{market_label}股票" in desktop_source
+market_fetch_source = (ROOT / "daxia" / "market_fetch.py").read_text(encoding="utf-8")
+assert "discover_and_register_symbols" in market_fetch_source
+assert "nasdaqtrader.com/dynamic/SymDir" in market_fetch_source
+assert "stock_info_a_code_name" in market_fetch_source
+assert "stock_hk_spot_em" in market_fetch_source
 assert "扫描{market_label}" in desktop_source
 assert "market_filter=market_code" in desktop_source
 scanner_source = (ROOT / "daxia" / "scanner.py").read_text(encoding="utf-8")
