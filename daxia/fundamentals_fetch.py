@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import date
-from io import BytesIO
 from pathlib import Path
 from urllib.request import Request, urlopen
 import json
@@ -10,7 +8,7 @@ import time
 
 import pandas as pd
 
-SEC_UA = "DaxiaAI research app contact: support@example.invalid"
+SEC_UA = "DaxiaAI research application"
 FACT_TAGS = {
     "revenue": [
         "RevenueFromContractWithCustomerExcludingAssessedTax",
@@ -42,7 +40,7 @@ def _select_fact_records(facts: dict, tag_names: list[str], unit_hint: str = "US
         selected = {}
         for record in records:
             form = record.get("form")
-            if form not in {"10-Q", "10-K", "20-F", "40-F"}:
+            if form != "10-Q":
                 continue
             end = record.get("end")
             filed = record.get("filed")
@@ -52,7 +50,7 @@ def _select_fact_records(facts: dict, tag_names: list[str], unit_hint: str = "US
             if start:
                 days = (pd.Timestamp(end) - pd.Timestamp(start)).days
                 # Only discrete quarter or fiscal-year durations; exclude YTD periods.
-                if not (70 <= days <= 110 or 330 <= days <= 380):
+                if not (70 <= days <= 110):
                     continue
             else:
                 # Instant facts (assets/debt) are retained for the same report end.
@@ -113,13 +111,13 @@ def parse_companyfacts(cik: str, symbol: str, payload: dict) -> list[dict]:
     return rows
 
 
-def _get_json(url: str) -> dict:
-    request = Request(url, headers={"User-Agent": SEC_UA, "Accept-Encoding": "gzip, deflate"})
+def _get_json(url: str, user_agent: str) -> dict:
+    request = Request(url, headers={"User-Agent": user_agent, "Accept-Encoding": "gzip, deflate"})
     with urlopen(request, timeout=30) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
-def fetch_us_fundamentals(db_path: str, output_csv: str, pause_seconds: float = 0.15) -> dict:
+def fetch_us_fundamentals(db_path: str, output_csv: str, contact_email: str, pause_seconds: float = 0.15) -> dict:
     """Fetch reported US-GAAP fundamentals from SEC CompanyFacts for registered US tickers."""
     from daxia.market_data import connect
 
@@ -133,7 +131,11 @@ def fetch_us_fundamentals(db_path: str, output_csv: str, pause_seconds: float = 
     if not symbols:
         return {"symbols": 0, "rows": 0, "errors": [], "message": "美股名单为空，请先点击“发现美股股票”。"}
 
-    ticker_map = _get_json("https://www.sec.gov/files/company_tickers.json")
+    contact_email = str(contact_email).strip()
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", contact_email):
+        raise ValueError("请填写有效的公司/项目联系邮箱，以符合SEC公开数据访问要求。")
+    user_agent = f"DaxiaAI research application contact: {contact_email}"
+    ticker_map = _get_json("https://www.sec.gov/files/company_tickers.json", user_agent)
     cik_by_ticker = {
         str(item.get("ticker", "")).upper(): str(item.get("cik_str", "")).zfill(10)
         for item in ticker_map.values()
@@ -145,7 +147,7 @@ def fetch_us_fundamentals(db_path: str, output_csv: str, pause_seconds: float = 
             errors.append(f"{symbol}: SEC未提供对应CIK（可能为ETF、ADR或代码格式不同）")
             continue
         try:
-            payload = _get_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json")
+            payload = _get_json(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json", user_agent)
             rows.extend(parse_companyfacts(cik, symbol, payload))
         except Exception as exc:
             errors.append(f"{symbol}: {type(exc).__name__}: {exc}")
