@@ -84,6 +84,7 @@ def main():
         page_status = tk.StringVar(value=f"{market_label}观察池")
         ttk.Label(page_bar, textvariable=page_status).pack(side="left")
         ttk.Button(page_bar, text=f"更新{market_label}行情", command=lambda m=market_code: update_market_data(m)).pack(side="right", padx=4)
+        ttk.Button(page_bar, text=f"扫描{market_label}", command=lambda m=market_code: do_scan(m)).pack(side="right", padx=4)
         table_frame = ttk.Frame(page)
         table_frame.pack(fill="both", expand=True)
         tree = ttk.Treeview(table_frame, columns=cols, show="headings")
@@ -119,7 +120,7 @@ def main():
             f"全球观察池 {len(pool)} 只 | 行情覆盖 {symbol_count} 只股票 / {bar_count} 条日线 | 数据目录：{user_data}"
         )
 
-    def do_scan():
+    def do_scan(market_code=None):
         def worker():
             try:
                 if not db.exists():
@@ -127,7 +128,7 @@ def main():
                 fundamentals_path = Path(cfg["fundamentals"]["file"])
                 if not fundamentals_path.exists():
                     raise RuntimeError("尚未导入基本面数据。请先导入基本面CSV；不能用空模板代替真实财报数据。")
-                results = scan_market(str(db), cfg, str(fundamentals_path))
+                results = scan_market(str(db), cfg, str(fundamentals_path), market_filter=market_code)
                 if results.empty:
                     raise RuntimeError("没有可扫描的股票。请检查行情CSV是否含有效记录，以及每只股票是否至少有100个交易日。")
                 candidates, _events, _email = run_alerts(results, cfg)
