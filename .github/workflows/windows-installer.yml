@@ -1,4 +1,5 @@
 name: Build DaxiaAI Windows Installer
+# Build on every development branch update
 
 on:
   workflow_dispatch:
