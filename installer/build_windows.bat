@@ -1,0 +1,30 @@
+@echo off
+setlocal
+cd /d "%~dp0.."
+echo [1/4] Installing build dependencies...
+py -3 -m pip install --upgrade pip
+py -3 -m pip install -r requirements.txt
+if errorlevel 1 goto failed
+echo [2/4] Building standalone desktop application...
+py -3 -m PyInstaller --noconfirm --clean installer\daxia_ai.spec
+if errorlevel 1 goto failed
+echo [3/4] Checking Inno Setup compiler...
+where ISCC >nul 2>nul
+if errorlevel 1 (
+  echo Inno Setup compiler not found.
+  echo Install Inno Setup 6 on the BUILD computer, then rerun this file.
+  echo End users will NOT need Python or Inno Setup.
+  goto failed
+)
+echo [4/4] Building Setup.exe...
+ISCC installer\daxia_ai.iss
+if errorlevel 1 goto failed
+echo.
+echo SUCCESS: installer\Output\DaxiaAI_Setup.exe
+pause
+exit /b 0
+:failed
+echo.
+echo Build did not complete. See messages above.
+pause
+exit /b 1

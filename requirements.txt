@@ -1,0 +1,1 @@
+pandas>=2.2.0\nnumpy>=1.26.0\npyinstaller>=6.10.0\n

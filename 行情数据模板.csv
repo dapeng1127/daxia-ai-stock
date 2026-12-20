@@ -1,0 +1,1 @@
+﻿date,symbol,market,open,high,low,close,volume,turnover,currency,adjustment,source\n2026-01-02,AAPL,US,250,252,248,251,1000000,251000000,USD,adjusted,licensed_provider\n2026-01-02,0700,HK,500,505,495,502,1000000,502000000,HKD,adjusted,licensed_provider\n2026-01-02,600000,CN,10,10.2,9.9,10.1,1000000,10100000,CNY,adjusted,licensed_provider\n

@@ -1,0 +1,32 @@
+大侠AI全球选股系统 V3.4 — 一键安装包说明
+
+给最终使用者的目标文件：
+DaxiaAI_Setup.exe
+
+最终使用者只需双击此文件并按安装向导操作，不需要安装Python、pip、pandas、numpy、PyInstaller或Inno Setup。
+
+当前交付内容：
+本ZIP是“Windows安装包发布候选工程”，还不是已经编译完成的Setup.exe。
+需要先将整个工程上传到GitHub仓库，然后在Actions中运行“Build Windows installer”。
+构建成功后，从Actions运行记录的Artifacts下载DaxiaAI-Windows-Installer，解压得到DaxiaAI_Setup.exe。
+
+构建者一次性步骤：
+1. 创建GitHub仓库。
+2. 上传ZIP解压后的全部文件，注意包含隐藏目录 .github。
+3. 打开仓库Actions。
+4. 运行Build Windows installer。
+5. 构建成功后下载Artifact中的Setup.exe。
+
+安装后的首次使用：
+1. 导入行情CSV。
+2. 导入基本面CSV。
+3. 点击运行选股扫描。
+4. 在观察池查看股票状态及变化。
+
+用户数据保存在：
+%LOCALAPPDATA%\DaxiaAI
+
+重要限制：
+- 当前尚未内置实时行情服务或自动财报供应商。
+- 还没有微信推送、后台定时扫描或券商自动交易。
+- 需要在真实Windows电脑上验证最终Setup.exe的安装和运行。

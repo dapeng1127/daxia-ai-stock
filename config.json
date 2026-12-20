@@ -1,0 +1,87 @@
+{
+  "version": "3.4.0",
+  "database": {
+    "path": "data/market_data.sqlite3"
+  },
+  "fundamentals": {
+    "file": "data/fundamentals.csv",
+    "minimum_revenue_yoy": 0.0,
+    "minimum_net_income_yoy": 0.0,
+    "require_operating_income_positive": true,
+    "require_operating_cash_flow_positive": false,
+    "filing_date_no_lookahead": true
+  },
+  "liquidity": {
+    "lookback_days": 20,
+    "minimum_average_turnover": {
+      "US": 1000000,
+      "HK": 5000000,
+      "CN": 20000000
+    },
+    "allow_estimated_turnover": false
+  },
+  "technical": {
+    "skdj": {
+      "n": 9,
+      "m1": 3,
+      "m2": 3,
+      "oversold": 20,
+      "golden_cross_max": 50
+    },
+    "lwr": {
+      "n": 9,
+      "m1": 3,
+      "m2": 3,
+      "high_zone": 80
+    },
+    "dual_line": {
+      "max_normalized_distance": 10
+    },
+    "quarterly": {
+      "pivot_left": 2,
+      "pivot_right": 2,
+      "prior_pivots": 3
+    }
+  },
+  "scan": {
+    "require_fundamental_pass": true,
+    "require_liquidity_pass": true,
+    "require_quarterly_proxy": false,
+    "require_weekly_buy_signal": true,
+    "watchlist_only": true
+  },
+  "alerts": {
+    "database": "data/alerts.sqlite3",
+    "watch_threshold_score": 50,
+    "buy_threshold_score": 90,
+    "score_weights": {
+      "fundamental": 25,
+      "liquidity": 20,
+      "quarterly": 20,
+      "weekly_setup": 15,
+      "weekly_buy": 20
+    },
+    "email": {
+      "enabled": false,
+      "smtp_host": "",
+      "smtp_port": 587,
+      "use_starttls": true,
+      "username": "",
+      "password_env": "DAXIA_SMTP_PASSWORD",
+      "sender": "",
+      "recipient": ""
+    },
+    "quiet_hours": {
+      "enabled": false,
+      "start": "22:00",
+      "end": "07:00"
+    }
+  },
+  "observation_pool": {
+    "database": "data/observation_pool.sqlite3",
+    "watch_score": 50,
+    "near_buy_score": 70,
+    "stale_after_days": 15,
+    "track_rejected": false
+  }
+}
