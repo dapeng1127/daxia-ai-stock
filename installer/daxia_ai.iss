@@ -1,4 +1,4 @@
-#define MyAppName "大侠AI全球选股系统"
+#define MyAppName "大侠AI A股+美股选股系统"
 #define MyAppVersion "3.5.0-beta.4"
 [Setup]
 AppId={{A5A23E41-7E10-4DA5-91F1-32B65E80D320}
