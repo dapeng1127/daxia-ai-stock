@@ -98,3 +98,9 @@ Windows构建电脑需要Python 3.11和Inno Setup 6，运行`installer/build_win
 - 修复Windows启动时 UnboundLocalError：美股页面按钮曾在回调函数定义前引用本地函数 fetch_us_fundamentals，导致Tkinter界面初始化失败。
 - 基本面自动采集目前不属于快速试用版范围，因此从市场页面隐藏该按钮；底层可选采集代码保留，不参与启动和技术面扫描。
 - 增加发布回归断言，确保桌面界面不再提前绑定该回调。
+
+
+## V3.5.0-beta.6 数据源DLL打包修复
+- A股股票名单发现报错提示 `DLL load failed while importing _wrapper`，属于Python原生扩展或其依赖DLL无法加载；仅凭弹窗尚不能断言具体缺失文件。
+- PyInstaller打包配置显式收集 curl_cffi 的数据、二进制依赖和隐藏导入，并在Windows发布流水线增加 curl_cffi、yfinance、akshare 原生导入冒烟测试。
+- 只有导入冒烟测试、完整回归测试和Windows打包全部通过，才交付beta.6。
