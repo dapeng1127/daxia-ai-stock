@@ -254,3 +254,14 @@ completed = latest_completed_weekly(weekly_sample, pd.Timestamp("2026-12-22"))
 assert completed.date.tolist() == [pd.Timestamp("2026-12-11"), pd.Timestamp("2026-12-18")]
 completed_friday = latest_completed_weekly(weekly_sample, pd.Timestamp("2026-12-25"))
 assert completed_friday.date.tolist() == weekly_sample.date.tolist()
+
+
+# Release self-test and frozen-package safeguards.
+from daxia.diagnostics import run_self_test
+assert callable(run_self_test)
+main_source = (ROOT / "main.py").read_text(encoding="utf-8")
+assert '"--self-test"' in main_source
+spec_source = (ROOT / "installer" / "daxia_ai.spec").read_text(encoding="utf-8")
+assert "rthook_dll_paths.py" in spec_source and "upx=False" in spec_source
+build_source = (ROOT / "installer" / "build_windows.bat").read_text(encoding="utf-8")
+assert "DaxiaAI.exe --self-test" in build_source
