@@ -107,7 +107,7 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
     })
 
 
-def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds: float = 0.4, market_filter: str | None = None) -> dict:
+def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds: float = 0.4, market_filter: str | None = None, progress_callback: Callable[[dict], None] | None = None, max_symbols: int | None = None) -> dict:
     """
     Incrementally update symbols already present in symbol_master.
     It intentionally does not claim to discover the complete global listed universe.
@@ -118,6 +118,8 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
         if market_filter not in {"CN", "US", "HK"}:
             raise ValueError("市场筛选仅支持 CN/US/HK")
         symbols = [item for item in symbols if item[0] == market_filter]
+    if max_symbols is not None:
+        symbols = symbols[:max(0, int(max_symbols))]
     if not symbols:
         return {
             "symbols": 0, "updated_symbols": 0, "rows_inserted": 0,
@@ -127,7 +129,7 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
 
     totals = {"symbols": len(symbols), "updated_symbols": 0, "rows_inserted": 0,
               "rows_replaced": 0, "retried_symbols": 0, "errors": []}
-    for market, symbol, _currency in symbols:
+    for index, (market, symbol, _currency) in enumerate(symbols, start=1):
         try:
             last = _last_date(db_path, market, symbol)
             start = (pd.Timestamp(last) - pd.Timedelta(days=lookback_days)).strftime("%Y-%m-%d") if last else "2010-01-01"
@@ -171,8 +173,23 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
                 )
         except Exception as exc:
             totals["errors"].append(f"{market}:{symbol}：{type(exc).__name__}: {exc}")
+        if progress_callback:
+            try:
+                progress_callback({
+                    "current": index,
+                    "total": len(symbols),
+                    "updated_symbols": totals["updated_symbols"],
+                    "failed_symbols": len(totals["errors"]),
+                    "rows_inserted": totals["rows_inserted"],
+                    "rows_replaced": totals["rows_replaced"],
+                    "symbol": symbol,
+                    "market": market,
+                })
+            except Exception:
+                pass
         time.sleep(pause_seconds)
 
+    totals["failed_symbols"] = len(totals["errors"])
     totals["message"] = (
         f"检查 {totals['symbols']} 只股票；更新 {totals['updated_symbols']} 只；"
         f"新增 {totals['rows_inserted']} 条；覆盖修正 {totals['rows_replaced']} 条；"
