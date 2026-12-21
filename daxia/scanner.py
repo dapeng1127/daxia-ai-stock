@@ -178,7 +178,7 @@ def scan_market(db_path,cfg,fundamentals_path=None,asof=None,watchlist=None,mark
         if sc.get("require_liquidity_pass", False): required.append(checks["liquidity_pass"])
         if sc.get("require_quarterly_proxy", False): required.append(checks["quarterly_proxy_pass"])
         if sc.get("require_weekly_buy_signal", False): required.append(checks["weekly_buy_pass"])
-        final_pass=all(required) if required else False
+        final_pass=all(required) if required else True
         active_checks = {
           "fundamental_pass": sc.get("require_fundamental_pass", False),
           "liquidity_pass": sc.get("require_liquidity_pass", False),
