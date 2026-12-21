@@ -160,7 +160,7 @@ def main():
             except Exception as exc:
                 fundamentals_status.set(f"基本面数据读取失败：{exc}")
         else:
-            fundamentals_status.set("基本面数据：暂无本地记录，请先在美股页面执行自动采集")
+            fundamentals_status.set("基本面数据：本快速版不要求，可选导入")
         pool = get_pool(cfg["observation_pool"]["database"])
         for market_code, tree in market_trees.items():
             for item in tree.get_children():
@@ -183,7 +183,7 @@ def main():
             last_date = str(c.last_date.max().date()) if not c.empty and pd.notna(c.last_date.max()) else "暂无"
             overview_vars[market_code].set(
                 f"行情股票：{len(c)} 只\n日线记录：{int(c.bars.sum()) if not c.empty else 0} 条\n"
-                f"观察池：{len(p)} 只\n买入信号：{status_counts.get('BUY_SIGNAL', 0)}\n"
+                f"观察池：{len(p)} 只\n技术信号：{status_counts.get('TECHNICAL_SIGNAL', 0)}\n"
                 f"接近买入：{status_counts.get('NEAR_BUY', 0)}\n关注：{status_counts.get('WATCH', 0)}\n"
                 f"最新行情日期：{last_date}"
             )
@@ -342,14 +342,14 @@ def main():
     ttk.Button(bottom, text="退出", command=root.destroy).pack(side="right", padx=4)
 
     refresh()
-    if not db.exists() or not Path(cfg["fundamentals"]["file"]).exists():
+    if not db.exists():
         messagebox.showinfo(
             "首次使用提示",
-            "欢迎使用大侠AI全球选股系统。\n\n"
-            "1. 导入含真实历史记录的标准化行情CSV。\n"
-            "2. 导入含真实披露日期的基本面CSV。\n"
-            "3. 运行选股扫描。\n\n"
-            "模板中的示例数据仅用于测试，不是实时行情或真实财报。系统只提醒，由您人工判断，不会自动下单。"
+            "欢迎使用大侠AI全球选股系统技术面快速试用版。\n\n"
+            "1. 先点击对应市场的“发现股票”建立名单。\n"
+            "2. 点击“更新行情”获取历史日线；首次更新可能较慢。\n"
+            "3. 积累至少100个交易日后运行技术面扫描。\n\n"
+            "本版本不要求基本面文件。美股/港股成交额可能使用收盘价×成交量估算，并明确标记估算口径。所有技术信号仅供研究观察，不是买卖指令。"
         )
     root.mainloop()
 
