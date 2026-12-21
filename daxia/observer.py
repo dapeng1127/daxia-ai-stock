@@ -28,8 +28,8 @@ def connect(path):
 
 def classify(row,cfg):
     score=int(row.get("score",0))
-    if bool(row.get("weekly_buy_pass",False)) and bool(row.get("fundamental_pass",False)) and bool(row.get("liquidity_pass",False)):
-        return "BUY_SIGNAL"
+    if bool(row.get("weekly_buy_pass",False)) and bool(row.get("liquidity_pass",False)):
+        return "TECHNICAL_SIGNAL"
     if score>=cfg["observation_pool"]["near_buy_score"]:
         return "NEAR_BUY"
     if score>=cfg["observation_pool"]["watch_score"]:
