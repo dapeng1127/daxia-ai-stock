@@ -250,7 +250,16 @@ def main():
                 result = discover_and_register_symbols(str(db), market_code)
                 root.after(0, lambda: (refresh(), messagebox.showinfo("股票名单发现完成", result["message"])))
             except Exception as exc:
-                root.after(0, lambda msg=str(exc): messagebox.showerror("股票名单发现失败", msg))
+                detail = traceback.format_exc()
+                try:
+                    log_dir = user_data / "logs"
+                    log_dir.mkdir(parents=True, exist_ok=True)
+                    log_file = log_dir / "market_discovery_error.log"
+                    log_file.write_text(detail, encoding="utf-8")
+                    msg = f"{type(exc).__name__}: {exc}\\n\\n详细错误已保存到：\\n{log_file}"
+                except Exception:
+                    msg = f"{type(exc).__name__}: {exc}\\n\\n无法写入错误日志。"
+                root.after(0, lambda text=msg: messagebox.showerror("股票名单发现失败", text))
             finally:
                 root.after(0, refresh)
         threading.Thread(target=worker, daemon=True).start()
