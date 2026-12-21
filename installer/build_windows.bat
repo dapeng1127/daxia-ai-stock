@@ -5,8 +5,10 @@ echo [1/4] Installing build dependencies...
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 if errorlevel 1 goto failed
+python -c "import PyInstaller; print('PyInstaller', PyInstaller.__version__)"
+if errorlevel 1 goto failed
 echo [2/4] Building standalone desktop application...
-py -3 -m PyInstaller --noconfirm --clean installer\daxia_ai.spec
+python -m PyInstaller --noconfirm --clean installer\daxia_ai.spec
 if errorlevel 1 goto failed
 echo [3/5] Running frozen executable dependency self-test...
 dist\DaxiaAI.exe --self-test
