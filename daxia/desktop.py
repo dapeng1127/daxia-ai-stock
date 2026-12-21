@@ -104,8 +104,7 @@ def main():
         ttk.Label(page_bar, textvariable=page_status).pack(side="left")
         ttk.Button(page_bar, text=f"更新{market_label}行情", command=lambda m=market_code: update_market_data(m)).pack(side="right", padx=4)
         ttk.Button(page_bar, text=f"发现{market_label}股票", command=lambda m=market_code: discover_market(m)).pack(side="right", padx=4)
-        if market_code == "US":
-            ttk.Button(page_bar, text="自动采集美股基本面", command=fetch_us_fundamentals).pack(side="right", padx=4)
+        # Fundamentals collection is intentionally hidden in the technical-only beta.
         ttk.Button(page_bar, text=f"扫描{market_label}", command=lambda m=market_code: do_scan(m)).pack(side="right", padx=4)
         table_frame = ttk.Frame(page)
         table_frame.pack(fill="both", expand=True)
