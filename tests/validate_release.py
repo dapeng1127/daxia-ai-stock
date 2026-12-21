@@ -91,7 +91,7 @@ assert "discover_and_register_symbols" in market_fetch_source
 fundamentals_source = (ROOT / "daxia" / "fundamentals_fetch.py").read_text(encoding="utf-8")
 assert "fetch_us_fundamentals" in fundamentals_source
 assert "data.sec.gov/api/xbrl/companyfacts" in fundamentals_source
-assert "自动采集美股基本面" in desktop_source  # retained as an optional, non-blocking tool
+assert "command=fetch_us_fundamentals" not in desktop_source  # hidden in technical-only beta; prevents callback binding before definition
 assert "contact_email" in fundamentals_source
 assert "nasdaqtrader.com/dynamic/SymDir" in market_fetch_source
 assert "stock_info_a_code_name" in market_fetch_source
