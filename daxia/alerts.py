@@ -53,7 +53,7 @@ def persist_new_events(candidates,db_path):
     con=connect_alerts(db_path); new_ids=[]
     if candidates.empty:
         con.close(); return new_ids
-    for _,r in candidates[candidates.alert_status.isin(["WATCH","BUY_SIGNAL"])].iterrows():
+    for _,r in candidates[candidates.alert_status.isin(["WATCH","TECHNICAL_SIGNAL"])].iterrows():
         cur=con.execute("""INSERT OR IGNORE INTO signal_events
           (market,symbol,signal_date,signal_type,score,status,details)
           VALUES(?,?,?,?,?,?,?)""",
