@@ -1,4 +1,5 @@
 import sys
+import json
 import tempfile
 from pathlib import Path
 import py_compile
@@ -88,7 +89,7 @@ assert "discover_and_register_symbols" in market_fetch_source
 fundamentals_source = (ROOT / "daxia" / "fundamentals_fetch.py").read_text(encoding="utf-8")
 assert "fetch_us_fundamentals" in fundamentals_source
 assert "data.sec.gov/api/xbrl/companyfacts" in fundamentals_source
-assert "自动采集美股基本面" in desktop_source
+assert "自动采集美股基本面" in desktop_source  # retained as an optional, non-blocking tool
 assert "contact_email" in fundamentals_source
 assert "nasdaqtrader.com/dynamic/SymDir" in market_fetch_source
 assert "stock_info_a_code_name" in market_fetch_source
@@ -158,3 +159,42 @@ assert missing_yoy["fundamental_pass"] is False
 assert "缺少去年同期报告" in missing_yoy["fundamental_reason"]
 
 print("Automatic market updater integration validation passed.")
+
+
+# Fast-edition regression: scanning must not require a fundamentals CSV.
+from daxia.market_data import connect, import_csv
+from daxia.scanner import scan_market
+from daxia.alerts import score_row
+from daxia.observer import classify
+with tempfile.TemporaryDirectory() as tmp:
+    db_path = Path(tmp) / "technical_only.sqlite3"
+    dates = pd.bdate_range("2025-01-01", periods=160)
+    close = [50 + i * 0.08 + (i % 7) * 0.03 for i in range(len(dates))]
+    sample = pd.DataFrame({
+        "date": dates.strftime("%Y-%m-%d"), "symbol": "TEST", "market": "CN",
+        "open": close, "high": [v * 1.01 for v in close],
+        "low": [v * 0.99 for v in close], "close": close,
+        "volume": 1000000, "turnover": [v * 1000000 for v in close],
+        "currency": "CNY"
+    })
+    csv_path = Path(tmp) / "bars.csv"
+    sample.to_csv(csv_path, index=False, encoding="utf-8-sig")
+    import_csv(csv_path, str(db_path))
+    fast_cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    fast_cfg["scan"]["require_fundamental_pass"] = False
+    fast_cfg["scan"]["require_liquidity_pass"] = False
+    fast_cfg["scan"]["require_quarterly_proxy"] = False
+    fast_cfg["scan"]["require_weekly_buy_signal"] = False
+    result = scan_market(str(db_path), fast_cfg, str(Path(tmp) / "no_fundamentals.csv"))
+    assert len(result) == 1
+    assert bool(result.iloc[0]["final_pass"]) is True
+    assert "fundamental_pass" not in str(result.iloc[0]["failed_checks"])
+
+technical_row = {"fundamental_pass": False, "liquidity_pass": True,
+                 "quarterly_proxy_pass": False, "weekly_dual_setup": True,
+                 "weekly_buy_pass": True}
+fast_alert_cfg = {"alerts":{"score_weights":{"fundamental":0,"liquidity":25,
+    "quarterly":10,"weekly_setup":25,"weekly_buy":40},"watch_threshold_score":40}}
+score, status, parts = score_row(technical_row, fast_alert_cfg)
+assert score == 90 and status == "TECHNICAL_SIGNAL"
+assert classify({**technical_row,"score":score},{"observation_pool":{"near_buy_score":70,"watch_score":40}}) == "TECHNICAL_SIGNAL"
