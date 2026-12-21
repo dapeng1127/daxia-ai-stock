@@ -22,7 +22,7 @@ a = Analysis(
     hiddenimports=hiddenimports + ["yfinance", "akshare", "curl_cffi", "curl_cffi.requests", "curl_cffi.curl"],
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    runtime_hooks=[str(ROOT / "installer" / "rthook_dll_paths.py")],
     excludes=[],
     noarchive=False,
 )
@@ -37,7 +37,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
