@@ -40,6 +40,19 @@ def add_weekly_indicators(w,cfg):
     x["weekly_buy"]=x.dual_setup & x.golden_cross
     return x
 
+def latest_completed_weekly(weekly, asof):
+    """Return only W-FRI bars whose Friday label is on/before the scan date.
+
+    A still-forming current-week candle must not trigger a signal because its
+    high/low/close can change before the week ends (repainting/look-ahead risk).
+    """
+    if weekly is None or weekly.empty:
+        return weekly.copy() if weekly is not None else pd.DataFrame()
+    x=weekly.copy()
+    x["date"]=pd.to_datetime(x["date"])
+    return x[x.date<=pd.Timestamp(asof)].reset_index(drop=True)
+
+
 def quarterly_proxy(daily,cfg):
     q=resample_ohlcv(daily,"QE").reset_index(drop=True)
     p=cfg["technical"]["quarterly"]
@@ -161,7 +174,10 @@ def scan_market(db_path,cfg,fundamentals_path=None,asof=None,watchlist=None,mark
             (cfg["liquidity"]["allow_estimated_turnover"] or turnover_quality=="provider_reported"))
         fund=latest_fundamental(fundamentals,str(market),str(symbol),asof,cfg)
         weekly=resample_ohlcv(g,"W-FRI")
+        weekly=latest_completed_weekly(weekly,asof)
         wi=add_weekly_indicators(weekly,cfg)
+        if wi.empty:
+            continue
         latest_week=wi.iloc[-1]
         weekly_signal=bool(pd.notna(latest_week.weekly_buy) and latest_week.weekly_buy)
         qsignals=quarterly_proxy(g,cfg)
