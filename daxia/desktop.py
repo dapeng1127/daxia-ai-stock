@@ -49,7 +49,7 @@ def main():
     version = read_app_version(base, cfg)
 
     root = tk.Tk()
-    root.title(f"大侠AI全球选股系统 V{version}")
+    root.title(f"大侠AI全球选股系统 V{version}（技术面试用版）")
     root.geometry("1180x740")
     root.minsize(960, 620)
     style = ttk.Style()
@@ -58,7 +58,7 @@ def main():
     top = ttk.Frame(root, padding=12)
     top.pack(fill="x")
     ttk.Label(top, text="大侠AI全球选股系统", font=("Microsoft YaHei UI", 18, "bold")).pack(side="left")
-    ttk.Label(top, text=f"V{version}  全球观察池与桌面工作台", font=("Microsoft YaHei UI", 10)).pack(side="left", padx=18)
+    ttk.Label(top, text=f"V{version}  行情与技术面观察工作台", font=("Microsoft YaHei UI", 10)).pack(side="left", padx=18)
 
     bar = ttk.Frame(root, padding=(12, 0, 12, 8))
     bar.pack(fill="x")
@@ -200,10 +200,8 @@ def main():
             try:
                 if not db.exists():
                     raise RuntimeError("尚未导入行情数据。请先导入含真实历史行情的标准化CSV。")
-                fundamentals_path = Path(cfg["fundamentals"]["file"])
-                if not fundamentals_path.exists():
-                    raise RuntimeError("尚未导入基本面数据。请先导入基本面CSV；不能用空模板代替真实财报数据。")
-                results = scan_market(str(db), cfg, str(fundamentals_path), market_filter=market_code)
+                # Beta fast edition does not require a fundamentals file.
+                results = scan_market(str(db), cfg, market_filter=market_code)
                 if results.empty:
                     raise RuntimeError("没有可扫描的股票。请检查行情CSV是否含有效记录，以及每只股票是否至少有100个交易日。")
                 candidates, _events, _email = run_alerts(results, cfg)
