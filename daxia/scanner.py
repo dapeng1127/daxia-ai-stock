@@ -130,9 +130,10 @@ def scan_market(db_path,cfg,fundamentals_path=None,asof=None,watchlist=None,mark
     daily["date"]=pd.to_datetime(daily.date)
     asof=pd.Timestamp(asof) if asof else daily.date.max()
     daily=daily[daily.date<=asof]
+    # Fundamentals are optional in the fast technical-screening release.
     fundamentals=None
-    fp=Path(fundamentals_path or cfg["fundamentals"]["file"])
-    if fp.exists():
+    fp=Path(fundamentals_path or cfg.get("fundamentals", {}).get("file", ""))
+    if fp and fp.exists():
         fundamentals=pd.read_csv(fp,encoding="utf-8-sig")
         fundamentals.columns=[str(c).strip().lower() for c in fundamentals.columns]
         for c in ["revenue","operating_income","net_income","operating_cash_flow"]:
@@ -173,11 +174,17 @@ def scan_market(db_path,cfg,fundamentals_path=None,asof=None,watchlist=None,mark
         }
         required=[]
         sc=cfg["scan"]
-        if sc["require_fundamental_pass"]: required.append(checks["fundamental_pass"])
-        if sc["require_liquidity_pass"]: required.append(checks["liquidity_pass"])
-        if sc["require_quarterly_proxy"]: required.append(checks["quarterly_proxy_pass"])
-        if sc["require_weekly_buy_signal"]: required.append(checks["weekly_buy_pass"])
+        if sc.get("require_fundamental_pass", False): required.append(checks["fundamental_pass"])
+        if sc.get("require_liquidity_pass", False): required.append(checks["liquidity_pass"])
+        if sc.get("require_quarterly_proxy", False): required.append(checks["quarterly_proxy_pass"])
+        if sc.get("require_weekly_buy_signal", False): required.append(checks["weekly_buy_pass"])
         final_pass=all(required) if required else False
+        active_checks = {
+          "fundamental_pass": sc.get("require_fundamental_pass", False),
+          "liquidity_pass": sc.get("require_liquidity_pass", False),
+          "quarterly_proxy_pass": sc.get("require_quarterly_proxy", False),
+          "weekly_buy_pass": sc.get("require_weekly_buy_signal", False)
+        }
         rows.append({"market":market,"symbol":symbol,"asof":asof.date().isoformat(),
           "close":float(last.close),"currency":last.get("currency",None),
           "average_turnover_20d":avg_turnover,"turnover_quality":turnover_quality,
@@ -189,7 +196,7 @@ def scan_market(db_path,cfg,fundamentals_path=None,asof=None,watchlist=None,mark
           "weekly_dual_distance":float(latest_week.dual_distance) if pd.notna(latest_week.dual_distance) else np.nan,
           "weekly_dual_setup":bool(latest_week.dual_setup) if pd.notna(latest_week.dual_setup) else False,
           "weekly_buy_pass":weekly_signal,"final_pass":final_pass,
-          "failed_checks":";".join(k for k,v in checks.items() if not v)})
+          "failed_checks":";".join(k for k,v in checks.items() if active_checks.get(k, False) and not v)})
     return pd.DataFrame(rows).sort_values(["final_pass","market","symbol"],ascending=[False,True,True])
 
 def export_scan(results,outdir="output"):
