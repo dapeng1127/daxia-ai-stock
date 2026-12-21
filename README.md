@@ -112,3 +112,9 @@ Windows构建电脑需要Python 3.11和Inno Setup 6，运行`installer/build_win
 - 关闭 UPX 压缩，避免压缩原生扩展或供应商DLL引发加载兼容问题。
 - A股/美股更新和扫描增加前置条件检查：未发现股票名单时提示先发现；没有足够日线时提示先更新，不再让依赖缺失表现为模糊失败。
 - Beta.7 只有源代码测试、冻结程序自检、安装包构建均成功才可交付。
+
+
+## V3.5.0-beta.8 构建解释器一致性修复
+- Windows CI 固定使用 setup-python 提供的 python 解释器执行 pip 与 PyInstaller，不再使用 `py -3` 启动器选择机器上其他 Python 版本。
+- 打包后自检失败时输出 JSON 模块级报告，便于定位冻结环境缺失项。
+- 修复本轮 CI 发现的 Python 解释器错配：安装依赖的 Python 与实际执行 PyInstaller 的 Python 必须一致。
