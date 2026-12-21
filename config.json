@@ -1,5 +1,5 @@
 {
-  "version": "3.5.0",
+  "version": "3.5.0-beta.2",
   "database": {
     "path": "data/market_data.sqlite3"
   },
@@ -18,7 +18,7 @@
       "HK": 5000000,
       "CN": 20000000
     },
-    "allow_estimated_turnover": false
+    "allow_estimated_turnover": true
   },
   "technical": {
     "skdj": {
@@ -44,7 +44,7 @@
     }
   },
   "scan": {
-    "require_fundamental_pass": true,
+    "require_fundamental_pass": false,
     "require_liquidity_pass": true,
     "require_quarterly_proxy": false,
     "require_weekly_buy_signal": true,
@@ -52,14 +52,14 @@
   },
   "alerts": {
     "database": "data/alerts.sqlite3",
-    "watch_threshold_score": 50,
+    "watch_threshold_score": 40,
     "buy_threshold_score": 90,
     "score_weights": {
-      "fundamental": 25,
-      "liquidity": 20,
-      "quarterly": 20,
-      "weekly_setup": 15,
-      "weekly_buy": 20
+      "fundamental": 0,
+      "liquidity": 25,
+      "quarterly": 10,
+      "weekly_setup": 25,
+      "weekly_buy": 40
     },
     "email": {
       "enabled": false,
@@ -79,7 +79,7 @@
   },
   "observation_pool": {
     "database": "data/observation_pool.sqlite3",
-    "watch_score": 50,
+    "watch_score": 40,
     "near_buy_score": 70,
     "stale_after_days": 15,
     "track_rejected": false
@@ -101,7 +101,7 @@
           "HK": 5000000,
           "CN": 20000000
         },
-        "allow_estimated_turnover": false
+        "allow_estimated_turnover": true
       },
       "technical": {
         "skdj": {
@@ -127,7 +127,7 @@
         }
       },
       "scan": {
-        "require_fundamental_pass": true,
+        "require_fundamental_pass": false,
         "require_liquidity_pass": true,
         "require_quarterly_proxy": false,
         "require_weekly_buy_signal": true,
@@ -150,7 +150,7 @@
           "HK": 5000000,
           "CN": 20000000
         },
-        "allow_estimated_turnover": false
+        "allow_estimated_turnover": true
       },
       "technical": {
         "skdj": {
@@ -176,7 +176,7 @@
         }
       },
       "scan": {
-        "require_fundamental_pass": true,
+        "require_fundamental_pass": false,
         "require_liquidity_pass": true,
         "require_quarterly_proxy": false,
         "require_weekly_buy_signal": true,
@@ -199,7 +199,7 @@
           "HK": 5000000,
           "CN": 20000000
         },
-        "allow_estimated_turnover": false
+        "allow_estimated_turnover": true
       },
       "technical": {
         "skdj": {
@@ -225,7 +225,7 @@
         }
       },
       "scan": {
-        "require_fundamental_pass": true,
+        "require_fundamental_pass": false,
         "require_liquidity_pass": true,
         "require_quarterly_proxy": false,
         "require_weekly_buy_signal": true,
