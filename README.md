@@ -104,3 +104,11 @@ Windows构建电脑需要Python 3.11和Inno Setup 6，运行`installer/build_win
 - A股股票名单发现报错提示 `DLL load failed while importing _wrapper`，属于Python原生扩展或其依赖DLL无法加载；仅凭弹窗尚不能断言具体缺失文件。
 - PyInstaller打包配置显式收集 curl_cffi 的数据、二进制依赖和隐藏导入，并在Windows发布流水线增加 curl_cffi、yfinance、akshare 原生导入冒烟测试。
 - 只有导入冒烟测试、完整回归测试和Windows打包全部通过，才交付beta.6。
+
+
+## V3.5.0-beta.7 双市场完整链路与原生DLL修复
+- 新增 frozen executable self-test：安装包内置程序在打包后、生成安装程序前，实际运行并导入 pandas、numpy、curl_cffi、yfinance、akshare 及业务数据模块；失败则阻止发布。
+- 新增 Windows DLL runtime hook，使用 os.add_dll_directory 将 PyInstaller one-file 解压目录加入原生DLL搜索路径。
+- 关闭 UPX 压缩，避免压缩原生扩展或供应商DLL引发加载兼容问题。
+- A股/美股更新和扫描增加前置条件检查：未发现股票名单时提示先发现；没有足够日线时提示先更新，不再让依赖缺失表现为模糊失败。
+- Beta.7 只有源代码测试、冻结程序自检、安装包构建均成功才可交付。
