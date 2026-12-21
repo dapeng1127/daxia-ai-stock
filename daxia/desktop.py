@@ -1,5 +1,5 @@
 from __future__ import annotations
-import sys, json, threading, shutil
+import sys, json, threading, shutil, traceback
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
@@ -275,11 +275,27 @@ def main():
                 if not known:
                     raise RuntimeError("股票名单为空。请先在A股或美股页面点击“发现股票”。")
                 root.after(0, lambda: status_var.set("正在更新所选市场行情……"))
-                result = update_existing_symbols(str(db), market_filter=market_code)
+                def report_progress(progress):
+                    current = progress.get("current", 0)
+                    total = progress.get("total", 0)
+                    succeeded = progress.get("updated_symbols", 0)
+                    failed = progress.get("failed_symbols", 0)
+                    rows = progress.get("rows_inserted", 0) + progress.get("rows_replaced", 0)
+                    text = (
+                        f"正在更新{market_names.get(market_code, '市场')}行情："
+                        f"{current}/{total} 只 | 成功 {succeeded} | 失败 {failed} | "
+                        f"已写入/修正 {rows} 条日线"
+                    )
+                    root.after(0, lambda value=text: status_var.set(value))
+                result = update_existing_symbols(
+                    str(db), market_filter=market_code, progress_callback=report_progress
+                )
                 def done():
                     refresh()
                     errors = result.get("errors", [])
                     detail = result.get("message", "")
+                    if not result.get("updated_symbols") and not errors:
+                        detail += "\\n\\n注意：本次没有新增或修正任何行情记录，请检查股票名单、数据源连通性和返回数据。"
                     if errors:
                         detail += "\n\n部分异常（最多显示前10项）：\n" + "\n".join(errors[:10])
                     messagebox.showinfo("市场行情更新完成", detail)
