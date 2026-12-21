@@ -2,8 +2,8 @@
 setlocal
 cd /d "%~dp0.."
 echo [1/4] Installing build dependencies...
-py -3 -m pip install --upgrade pip
-py -3 -m pip install -r requirements.txt
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 if errorlevel 1 goto failed
 echo [2/4] Building standalone desktop application...
 py -3 -m PyInstaller --noconfirm --clean installer\daxia_ai.spec
