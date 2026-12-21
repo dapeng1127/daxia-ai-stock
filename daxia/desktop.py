@@ -288,12 +288,15 @@ def main():
                     )
                     root.after(0, lambda value=text: status_var.set(value))
                 result = update_existing_symbols(
-                    str(db), market_filter=market_code, progress_callback=report_progress
+                    str(db), market_filter=market_code, progress_callback=report_progress,
+                    max_symbols=100
                 )
                 def done():
                     refresh()
                     errors = result.get("errors", [])
                     detail = result.get("message", "")
+                    if result.get("symbols", 0) >= 100:
+                        detail += "\\n\\n当前为首轮试运行：每个市场最多更新100只股票。"
                     if not result.get("updated_symbols") and not errors:
                         detail += "\\n\\n注意：本次没有新增或修正任何行情记录，请检查股票名单、数据源连通性和返回数据。"
                     if errors:
