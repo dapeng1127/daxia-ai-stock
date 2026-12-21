@@ -233,3 +233,15 @@ with tempfile.TemporaryDirectory() as tmp:
     assert update_result["updated_symbols"] == 1
     assert update_result["retried_symbols"] == 2
     assert not update_result["errors"]
+
+
+# Weekly technical signals must ignore the still-forming current W-FRI candle.
+from daxia.scanner import latest_completed_weekly
+weekly_sample = pd.DataFrame({
+    "date": pd.to_datetime(["2026-12-11","2026-12-18","2026-12-25"]),
+    "close": [10,11,12]
+})
+completed = latest_completed_weekly(weekly_sample, pd.Timestamp("2026-12-22"))
+assert completed.date.tolist() == [pd.Timestamp("2026-12-11"), pd.Timestamp("2026-12-18")]
+completed_friday = latest_completed_weekly(weekly_sample, pd.Timestamp("2026-12-25"))
+assert completed_friday.date.tolist() == weekly_sample.date.tolist()
