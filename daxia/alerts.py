@@ -28,9 +28,11 @@ def score_row(row,cfg):
       "weekly_setup":bool(row.get("weekly_dual_setup",False)),
       "weekly_buy":bool(row.get("weekly_buy_pass",False))
     }
-    score=sum(w[k] for k,v in parts.items() if v)
-    if parts["weekly_buy"] and parts["fundamental"] and parts["liquidity"]:
-        status="BUY_SIGNAL"
+    score=sum(w.get(k,0) for k,v in parts.items() if v)
+    # Beta fast edition is technical-only: label a chart condition as a
+    # technical signal, not a fundamentals-confirmed buy recommendation.
+    if parts["weekly_buy"] and parts["liquidity"]:
+        status="TECHNICAL_SIGNAL"
     elif score>=cfg["alerts"]["watch_threshold_score"]:
         status="WATCH"
     else:
