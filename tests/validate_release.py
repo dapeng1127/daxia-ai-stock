@@ -1,5 +1,6 @@
 import sys
 import json
+import sqlite3
 import tempfile
 from pathlib import Path
 import py_compile
@@ -198,3 +199,37 @@ fast_alert_cfg = {"alerts":{"score_weights":{"fundamental":0,"liquidity":25,
 score, status, parts = score_row(technical_row, fast_alert_cfg)
 assert score == 90 and status == "TECHNICAL_SIGNAL"
 assert classify({**technical_row,"score":score},{"observation_pool":{"near_buy_score":70,"watch_score":40}}) == "TECHNICAL_SIGNAL"
+
+
+# Market updater robustness: Yahoo class-share ticker normalization and retry transient provider errors.
+from daxia.market_fetch import _yahoo_symbol, update_existing_symbols
+assert _yahoo_symbol("US", "BRK.B") == "BRK-B"
+assert _yahoo_symbol("HK", "700") == "0700.HK"
+with tempfile.TemporaryDirectory() as tmp:
+    retry_db = Path(tmp) / "retry.sqlite3"
+    con = sqlite3.connect(retry_db)
+    con.execute("CREATE TABLE IF NOT EXISTS symbol_master(market TEXT,symbol TEXT,currency TEXT,active INTEGER DEFAULT 1,PRIMARY KEY(market,symbol))")
+    con.execute("INSERT INTO symbol_master(market,symbol,currency,active) VALUES('CN','600000','CNY',1)")
+    con.commit()
+    con.close()
+    import daxia.market_fetch as market_fetch_module
+    original_fetch_cn = market_fetch_module._fetch_cn
+    calls = {"count": 0}
+    def flaky_fetch_cn(symbol, start):
+        calls["count"] += 1
+        if calls["count"] < 3:
+            raise TimeoutError("temporary provider timeout")
+        return pd.DataFrame([{
+            "date":"2026-01-02","symbol":symbol,"market":"CN",
+            "open":10,"high":11,"low":9,"close":10.5,
+            "volume":1000,"turnover":10500,"currency":"CNY"
+        }])
+    market_fetch_module._fetch_cn = flaky_fetch_cn
+    try:
+        update_result = update_existing_symbols(str(retry_db), pause_seconds=0)
+    finally:
+        market_fetch_module._fetch_cn = original_fetch_cn
+    assert calls["count"] == 3
+    assert update_result["updated_symbols"] == 1
+    assert update_result["retried_symbols"] == 2
+    assert not update_result["errors"]
