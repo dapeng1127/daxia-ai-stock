@@ -1,5 +1,5 @@
 {
-  "version": "3.5.0-beta.2",
+  "version": "3.5.0-beta.4",
   "database": {
     "path": "data/market_data.sqlite3"
   },
@@ -15,7 +15,6 @@
     "lookback_days": 20,
     "minimum_average_turnover": {
       "US": 1000000,
-      "HK": 5000000,
       "CN": 20000000
     },
     "allow_estimated_turnover": true
@@ -98,7 +97,6 @@
         "lookback_days": 20,
         "minimum_average_turnover": {
           "US": 1000000,
-          "HK": 5000000,
           "CN": 20000000
         },
         "allow_estimated_turnover": true
@@ -147,56 +145,6 @@
         "lookback_days": 20,
         "minimum_average_turnover": {
           "US": 1000000,
-          "HK": 5000000,
-          "CN": 20000000
-        },
-        "allow_estimated_turnover": true
-      },
-      "technical": {
-        "skdj": {
-          "n": 9,
-          "m1": 3,
-          "m2": 3,
-          "oversold": 20,
-          "golden_cross_max": 50
-        },
-        "lwr": {
-          "n": 9,
-          "m1": 3,
-          "m2": 3,
-          "high_zone": 80
-        },
-        "dual_line": {
-          "max_normalized_distance": 10
-        },
-        "quarterly": {
-          "pivot_left": 2,
-          "pivot_right": 2,
-          "prior_pivots": 3
-        }
-      },
-      "scan": {
-        "require_fundamental_pass": false,
-        "require_liquidity_pass": true,
-        "require_quarterly_proxy": false,
-        "require_weekly_buy_signal": true,
-        "watchlist_only": true
-      }
-    },
-    "HK": {
-      "fundamentals": {
-        "file": "data/fundamentals.csv",
-        "minimum_revenue_yoy": 0,
-        "minimum_net_income_yoy": 0,
-        "require_operating_income_positive": true,
-        "require_operating_cash_flow_positive": false,
-        "filing_date_no_lookahead": true
-      },
-      "liquidity": {
-        "lookback_days": 20,
-        "minimum_average_turnover": {
-          "US": 1000000,
-          "HK": 5000000,
           "CN": 20000000
         },
         "allow_estimated_turnover": true
