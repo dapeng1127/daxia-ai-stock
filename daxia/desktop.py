@@ -49,7 +49,7 @@ def main():
     version = read_app_version(base, cfg)
 
     root = tk.Tk()
-    root.title(f"大侠AI全球选股系统 V{version}（技术面试用版）")
+    root.title(f"大侠AI A股+美股选股系统 V{version}（技术面试用版）")
     root.geometry("1180x740")
     root.minsize(960, 620)
     style = ttk.Style()
@@ -57,8 +57,8 @@ def main():
 
     top = ttk.Frame(root, padding=12)
     top.pack(fill="x")
-    ttk.Label(top, text="大侠AI全球选股系统", font=("Microsoft YaHei UI", 18, "bold")).pack(side="left")
-    ttk.Label(top, text=f"V{version}  行情与技术面观察工作台", font=("Microsoft YaHei UI", 10)).pack(side="left", padx=18)
+    ttk.Label(top, text="大侠AI A股 + 美股选股系统", font=("Microsoft YaHei UI", 18, "bold")).pack(side="left")
+    ttk.Label(top, text=f"V{version}  A股 + 美股行情与技术面观察工作台", font=("Microsoft YaHei UI", 10)).pack(side="left", padx=18)
 
     bar = ttk.Frame(root, padding=(12, 0, 12, 8))
     bar.pack(fill="x")
@@ -74,15 +74,15 @@ def main():
               "last_seen": 120, "last_close": 120, "reason": 390}
     market_pages = {}
     market_trees = {}
-    market_names = {"CN": "A股", "US": "美股", "HK": "港股"}
+    market_names = {"CN": "A股", "US": "美股"}
 
     overview_page = ttk.Frame(notebook, padding=16)
-    notebook.add(overview_page, text="全球总览")
-    ttk.Label(overview_page, text="全球市场运行总览", font=("Microsoft YaHei UI", 16, "bold")).pack(anchor="w", pady=(0, 12))
+    notebook.add(overview_page, text="双市场总览")
+    ttk.Label(overview_page, text="A股与美股运行总览", font=("Microsoft YaHei UI", 16, "bold")).pack(anchor="w", pady=(0, 12))
     overview_vars = {}
     overview_grid = ttk.Frame(overview_page)
     overview_grid.pack(fill="x", anchor="n")
-    for idx, (code, label) in enumerate([("CN", "A股"), ("US", "美股"), ("HK", "港股")]):
+    for idx, (code, label) in enumerate([("CN", "A股"), ("US", "美股")]):
         card = ttk.LabelFrame(overview_grid, text=label, padding=12)
         card.grid(row=0, column=idx, sticky="nsew", padx=6, pady=6)
         overview_grid.columnconfigure(idx, weight=1)
@@ -345,11 +345,11 @@ def main():
     if not db.exists():
         messagebox.showinfo(
             "首次使用提示",
-            "欢迎使用大侠AI全球选股系统技术面快速试用版。\n\n"
+            "欢迎使用大侠AI A股+美股技术面快速试用版。\n\n"
             "1. 先点击对应市场的“发现股票”建立名单。\n"
             "2. 点击“更新行情”获取历史日线；首次更新可能较慢。\n"
             "3. 积累至少100个交易日后运行技术面扫描。\n\n"
-            "本版本不要求基本面文件。美股/港股成交额可能使用收盘价×成交量估算，并明确标记估算口径。所有技术信号仅供研究观察，不是买卖指令。"
+            "本版本暂只提供A股与美股两个市场，不包含港股。无需基本面文件。美股成交额可能使用收盘价×成交量估算，并明确标记估算口径。所有技术信号仅供研究观察，不是买卖指令。"
         )
     root.mainloop()
 
