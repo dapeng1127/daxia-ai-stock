@@ -8,7 +8,10 @@ if errorlevel 1 goto failed
 echo [2/4] Building standalone desktop application...
 py -3 -m PyInstaller --noconfirm --clean installer\daxia_ai.spec
 if errorlevel 1 goto failed
-echo [3/4] Checking Inno Setup compiler...
+echo [3/5] Running frozen executable dependency self-test...
+dist\DaxiaAI.exe --self-test
+if errorlevel 1 goto failed
+echo [4/5] Checking Inno Setup compiler...
 where ISCC >nul 2>nul
 if errorlevel 1 (
   echo Inno Setup compiler not found.
@@ -16,7 +19,7 @@ if errorlevel 1 (
   echo End users will NOT need Python or Inno Setup.
   goto failed
 )
-echo [4/4] Building Setup.exe...
+echo [5/5] Building Setup.exe...
 ISCC installer\daxia_ai.iss
 if errorlevel 1 goto failed
 echo.
