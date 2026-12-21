@@ -37,6 +37,10 @@ def _last_date(db_path: str, market: str, symbol: str) -> str | None:
 def _yahoo_symbol(market: str, symbol: str) -> str:
     if market == "HK":
         return f"{symbol.zfill(4)}.HK"
+    if market == "US":
+        # Yahoo Finance uses hyphens for share classes (e.g. BRK-B),
+        # while exchange directories commonly publish dot notation (BRK.B).
+        return symbol.replace(".", "-")
     return symbol
 
 
@@ -122,17 +126,30 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
         }
 
     totals = {"symbols": len(symbols), "updated_symbols": 0, "rows_inserted": 0,
-              "rows_replaced": 0, "errors": []}
+              "rows_replaced": 0, "retried_symbols": 0, "errors": []}
     for market, symbol, _currency in symbols:
         try:
             last = _last_date(db_path, market, symbol)
             start = (pd.Timestamp(last) - pd.Timedelta(days=lookback_days)).strftime("%Y-%m-%d") if last else "2010-01-01"
-            if market == "CN":
-                frame = _fetch_cn(symbol, start)
-            elif market in {"US", "HK"}:
-                frame = _fetch_yahoo(market, symbol, start)
-            else:
-                raise ValueError(f"不支持的市场：{market}")
+            frame = pd.DataFrame()
+            last_error = None
+            for attempt in range(3):
+                try:
+                    if market == "CN":
+                        frame = _fetch_cn(symbol, start)
+                    elif market in {"US", "HK"}:
+                        frame = _fetch_yahoo(market, symbol, start)
+                    else:
+                        raise ValueError(f"不支持的市场：{market}")
+                    last_error = None
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    if attempt < 2:
+                        totals["retried_symbols"] += 1
+                        time.sleep(1.5 * (attempt + 1))
+            if last_error is not None:
+                raise last_error
             if frame.empty:
                 totals["errors"].append(f"{market}:{symbol} 未返回行情")
                 continue
@@ -159,7 +176,7 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
     totals["message"] = (
         f"检查 {totals['symbols']} 只股票；更新 {totals['updated_symbols']} 只；"
         f"新增 {totals['rows_inserted']} 条；覆盖修正 {totals['rows_replaced']} 条；"
-        f"异常 {len(totals['errors'])} 项。"
+        f"重试 {totals['retried_symbols']} 次；异常 {len(totals['errors'])} 项。"
     )
     return totals
 
