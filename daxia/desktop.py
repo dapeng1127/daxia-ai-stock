@@ -198,11 +198,16 @@ def main():
         def worker():
             try:
                 if not db.exists():
-                    raise RuntimeError("尚未导入行情数据。请先导入含真实历史行情的标准化CSV。")
+                    raise RuntimeError("本地行情数据库尚未建立。请先进入A股或美股页面，点击“发现股票”，再点击“更新行情”。")
+                from daxia.market_fetch import _symbols
+                available = _symbols(str(db))
+                if market_code and not any(m == market_code for m, _, _ in available):
+                    label = market_names.get(market_code, market_code)
+                    raise RuntimeError(f"{label}股票名单为空。请先点击“发现{label}股票”，再更新行情。")
                 # Beta fast edition does not require a fundamentals file.
                 results = scan_market(str(db), cfg, market_filter=market_code)
                 if results.empty:
-                    raise RuntimeError("没有可扫描的股票。请检查行情CSV是否含有效记录，以及每只股票是否至少有100个交易日。")
+                    raise RuntimeError("当前市场没有满足扫描最低数据要求的股票。请先点击“更新行情”，确认已有至少100个交易日的有效日线后再扫描。")
                 candidates, _events, _email = run_alerts(results, cfg)
                 changes = update_pool(candidates, cfg["observation_pool"]["database"], cfg)
                 root.after(0, lambda: (refresh(), messagebox.showinfo(
@@ -253,7 +258,13 @@ def main():
     def update_market_data(market_code=None):
         def worker():
             try:
-                from daxia.market_fetch import update_existing_symbols
+                from daxia.market_fetch import update_existing_symbols, _symbols
+                known = _symbols(str(db)) if db.exists() else []
+                if market_code and not any(m == market_code for m, _, _ in known):
+                    label = market_names.get(market_code, market_code)
+                    raise RuntimeError(f"{label}股票名单为空。请先点击“发现{label}股票”，再更新行情。")
+                if not known:
+                    raise RuntimeError("股票名单为空。请先在A股或美股页面点击“发现股票”。")
                 root.after(0, lambda: status_var.set("正在更新所选市场行情……"))
                 result = update_existing_symbols(str(db), market_filter=market_code)
                 def done():
