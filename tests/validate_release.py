@@ -62,6 +62,14 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError("空CSV应当被拒绝并给出明确错误")
 
 print("Release source and CSV import validation passed.")
+# Native HTTP backend smoke tests: catch missing curl_cffi extension/DLLs before packaging.
+import curl_cffi
+from curl_cffi import requests as curl_requests
+assert hasattr(curl_requests, "get")
+import yfinance
+import akshare
+print("Native provider import smoke tests passed.")
+
 
 
 # Regression test: automatic updater must fail safely without a seeded symbol universe.
