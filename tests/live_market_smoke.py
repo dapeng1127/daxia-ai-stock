@@ -9,6 +9,11 @@ import os
 import sys
 import traceback
 from datetime import date, timedelta
+from pathlib import Path
+
+# Running a script from tests/ places tests/, not the repository root, on sys.path.
+# Add the checkout root so the daxia namespace package is importable in CI.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pandas as pd
 
