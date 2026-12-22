@@ -194,7 +194,7 @@ def main():
             f"全球观察池 {len(pool)} 只 | 行情覆盖 {symbol_count} 只股票 / {bar_count} 条日线 | 数据目录：{user_data}"
         )
 
-    def do_scan(market_code=None):
+    def do_scan(market_code=None, offline=False):
         def worker():
             try:
                 if not db.exists():
@@ -204,14 +204,17 @@ def main():
                 if market_code and not any(m == market_code for m, _, _ in available):
                     label = market_names.get(market_code, market_code)
                     raise RuntimeError(f"{label}股票名单为空。请先点击“发现{label}股票”，再更新行情。")
-                # Beta fast edition does not require a fundamentals file.
+                # Both scan modes operate only on the local SQLite cache. Offline mode
+                # deliberately never calls discovery or market-data providers.
                 results = scan_market(str(db), cfg, market_filter=market_code)
                 if results.empty:
                     raise RuntimeError("当前市场没有满足扫描最低数据要求的股票。请先点击“更新行情”，确认已有至少100个交易日的有效日线后再扫描。")
                 candidates, _events, _email = run_alerts(results, cfg)
                 changes = update_pool(candidates, cfg["observation_pool"]["database"], cfg)
                 root.after(0, lambda: (refresh(), messagebox.showinfo(
-                    "扫描完成", f"扫描 {len(results)} 只；观察候选 {len(candidates)} 条；状态变化 {len(changes)} 条。"
+                    "离线扫描完成" if offline else "扫描完成",
+                    f"扫描 {len(results)} 只；观察候选 {len(candidates)} 条；状态变化 {len(changes)} 条。"
+                    + ("\\n本次仅使用本机已保存的历史行情，未请求网络数据。" if offline else "")
                 )))
             except Exception as exc:
                 detail = traceback.format_exc()
@@ -226,7 +229,7 @@ def main():
                 root.after(0, lambda text=msg: messagebox.showerror("扫描失败", text))
             finally:
                 root.after(0, refresh)
-        status_var.set("正在扫描，请稍候……")
+        status_var.set("正在使用本地数据库离线扫描……" if offline else "正在使用本地数据库扫描……")
         threading.Thread(target=worker, daemon=True).start()
 
     def fetch_us_fundamentals():
@@ -393,7 +396,8 @@ def main():
     ttk.Button(bottom, text="刷新观察池", command=refresh).pack(side="left", padx=4)
     ttk.Button(bottom, text="导入行情CSV", command=import_csv).pack(side="left", padx=4)
     ttk.Button(bottom, text="导入基本面CSV", command=import_fundamentals).pack(side="left", padx=4)
-    ttk.Button(bottom, text="运行选股扫描", command=do_scan).pack(side="left", padx=4)
+    ttk.Button(bottom, text="在线扫描", command=do_scan).pack(side="left", padx=4)
+    ttk.Button(bottom, text="离线扫描（仅本地数据）", command=lambda: do_scan(offline=True)).pack(side="left", padx=4)
     ttk.Button(bottom, text="导出观察档案", command=export_data).pack(side="left", padx=4)
     ttk.Button(bottom, text="退出", command=root.destroy).pack(side="right", padx=4)
 
