@@ -265,3 +265,27 @@ spec_source = (ROOT / "installer" / "daxia_ai.spec").read_text(encoding="utf-8")
 assert "rthook_dll_paths.py" in spec_source and "upx=False" in spec_source
 build_source = (ROOT / "installer" / "build_windows.bat").read_text(encoding="utf-8")
 assert "DaxiaAI.exe --self-test" in build_source
+
+
+# Coverage report must distinguish discovered symbols from symbols with usable price history.
+from daxia.market_fetch import market_data_health
+with tempfile.TemporaryDirectory() as tmp:
+    health_db = Path(tmp) / "health.sqlite3"
+    con = connect(health_db)
+    con.execute("INSERT INTO symbol_master(market,symbol,company_name,currency,active) VALUES('CN','600000','浦发银行','CNY',1)")
+    con.execute("INSERT INTO symbol_master(market,symbol,company_name,currency,active) VALUES('CN','000001','平安银行','CNY',1)")
+    con.commit()
+    con.close()
+    sample_bars = Path(tmp) / "health_bars.csv"
+    pd.DataFrame([{
+        "date": d, "symbol": "600000", "market": "CN", "open": 10,
+        "high": 11, "low": 9, "close": 10.5, "volume": 1000,
+        "currency": "CNY"
+    } for d in pd.bdate_range("2026-01-01", periods=105).strftime("%Y-%m-%d")]).to_csv(sample_bars,index=False)
+    import_csv(sample_bars,str(health_db))
+    health = market_data_health(str(health_db),"CN",100)
+    assert health["listed_symbols"] == 2
+    assert health["symbols_with_data"] == 1
+    assert health["symbols_with_minimum_history"] == 1
+    assert health["symbols_without_data"] == 1
+    assert health["total_daily_bars"] == 105
