@@ -104,7 +104,7 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
         # Sina's daily-history endpoint rather than returning an empty result.
         try:
             prefix = "sh" if str(symbol).startswith("6") else "sz"
-            frame = ak.stock_zh_a_daily(
+            frame = ak.stock_zh_a_hist_sina(
                 symbol=f"{prefix}{symbol}",
                 start_date=start.replace("-", ""),
                 end_date=end_date,
