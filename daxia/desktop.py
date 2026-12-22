@@ -214,7 +214,16 @@ def main():
                     "扫描完成", f"扫描 {len(results)} 只；观察候选 {len(candidates)} 条；状态变化 {len(changes)} 条。"
                 )))
             except Exception as exc:
-                root.after(0, lambda msg=str(exc): messagebox.showerror("扫描失败", msg))
+                detail = traceback.format_exc()
+                try:
+                    log_dir = user_data / "logs"
+                    log_dir.mkdir(parents=True, exist_ok=True)
+                    log_file = log_dir / "market_scan_error.log"
+                    log_file.write_text(detail, encoding="utf-8")
+                    msg = f"{type(exc).__name__}: {exc}\\n\\n详细错误已保存到：\\n{log_file}"
+                except Exception:
+                    msg = f"{type(exc).__name__}: {exc}"
+                root.after(0, lambda text=msg: messagebox.showerror("扫描失败", text))
             finally:
                 root.after(0, refresh)
         status_var.set("正在扫描，请稍候……")
@@ -293,8 +302,17 @@ def main():
                 )
                 def done():
                     refresh()
+                    from daxia.market_fetch import market_data_health
+                    health = market_data_health(str(db), market_code or "CN")
                     errors = result.get("errors", [])
-                    detail = result.get("message", "")
+                    detail = result.get("message", "") + (
+                        f"\\n\\n本地数据覆盖：股票名单 {health['listed_symbols']} 只；"
+                        f"已有行情 {health['symbols_with_data']} 只；"
+                        f"达到 {health['minimum_bars']} 个交易日 {health['symbols_with_minimum_history']} 只；"
+                        f"无行情 {health['symbols_without_data']} 只；"
+                        f"日线合计 {health['total_daily_bars']} 条；"
+                        f"最新日期 {health['latest_date'] or '暂无'}。"
+                    )
                     if result.get("symbols", 0) >= 100:
                         detail += "\\n\\n当前为首轮试运行：每个市场最多更新100只股票。"
                     if not result.get("updated_symbols") and not errors:
