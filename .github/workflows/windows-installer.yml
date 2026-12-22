@@ -55,6 +55,19 @@ jobs:
           path: dist/DaxiaAI.exe
           if-no-files-found: error
 
+      - name: Publish direct-download Windows EXE files
+        if: github.ref == 'refs/heads/feature/auto-market-data-v3.5'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v3.5-beta13
+          name: DaxiaAI V3.5 Beta 13
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/DaxiaAI.exe
+            installer/Output/DaxiaAI_Setup.exe
+
+
 
   live-market-smoke:
     name: Scheduled live market data smoke test
