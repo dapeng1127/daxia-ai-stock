@@ -291,3 +291,38 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
         "new_symbols": max(0, after - before), "registered_total": after,
         "message": f"{market}名单发现完成：获取 {len(entries)} 条，新增 {max(0, after-before)} 只，当前登记 {after} 只。来源：{source}。"
     }
+
+
+def market_data_health(db_path: str, market: str, minimum_bars: int = 100) -> dict:
+    """Return transparent coverage metrics for one market from locally stored daily bars."""
+    market = str(market).strip().upper()
+    con = connect(db_path)
+    try:
+        listed = int(con.execute(
+            "SELECT COUNT(DISTINCT symbol) FROM symbol_master WHERE market=? AND active=1",
+            (market,),
+        ).fetchone()[0])
+        rows = con.execute(
+            """SELECT s.symbol, COUNT(b.date) AS bars, MAX(b.date) AS last_date
+               FROM symbol_master s
+               LEFT JOIN daily_bars b ON b.market=s.market AND b.symbol=s.symbol
+               WHERE s.market=? AND s.active=1
+               GROUP BY s.symbol ORDER BY s.symbol""",
+            (market,),
+        ).fetchall()
+    finally:
+        con.close()
+    covered = sum(1 for _symbol, bars, _last in rows if int(bars or 0) >= int(minimum_bars))
+    with_data = sum(1 for _symbol, bars, _last in rows if int(bars or 0) > 0)
+    zero_data = listed - with_data
+    latest = max((str(last) for _symbol, _bars, last in rows if last), default=None)
+    return {
+        "market": market,
+        "listed_symbols": listed,
+        "symbols_with_data": with_data,
+        "symbols_with_minimum_history": covered,
+        "symbols_without_data": zero_data,
+        "minimum_bars": int(minimum_bars),
+        "latest_date": latest,
+        "total_daily_bars": sum(int(bars or 0) for _symbol, bars, _last in rows),
+    }
