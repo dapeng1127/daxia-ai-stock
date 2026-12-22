@@ -122,6 +122,15 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
     if frame is None or frame.empty:
         return pd.DataFrame()
 
+    # AKShare provider versions may return MultiIndex or duplicate columns.
+    # Normalize them to one-dimensional Series before constructing the canonical frame.
+    if isinstance(frame.columns, pd.MultiIndex):
+        frame.columns = [
+            next((str(part) for part in reversed(col) if str(part).strip()), "")
+            for col in frame.columns.to_list()
+        ]
+    frame = frame.loc[:, ~pd.Index(frame.columns).duplicated(keep="first")]
+
     rename = {
         "日期": "date", "开盘": "open", "收盘": "close",
         "最高": "high", "最低": "low", "成交量": "volume",
@@ -131,16 +140,26 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
     required = ["date", "open", "high", "low", "close", "volume"]
     if any(c not in frame.columns for c in required):
         raise ValueError(f"A股行情字段不完整：{symbol}，实际字段：{list(frame.columns)}")
+
+    def one_dimensional(column: str) -> pd.Series:
+        value = frame[column]
+        if isinstance(value, pd.DataFrame):
+            value = value.iloc[:, 0]
+        return value.reset_index(drop=True)
+
+    dates = pd.to_datetime(one_dimensional("date"), errors="coerce")
+    if dates.isna().all():
+        raise ValueError(f"A股行情日期字段无法解析：{symbol}")
     return pd.DataFrame({
-        "date": pd.to_datetime(frame["date"]).dt.strftime("%Y-%m-%d"),
+        "date": dates.dt.strftime("%Y-%m-%d"),
         "symbol": symbol,
         "market": "CN",
-        "open": frame["open"],
-        "high": frame["high"],
-        "low": frame["low"],
-        "close": frame["close"],
-        "volume": frame["volume"],
-        "turnover": frame["turnover"] if "turnover" in frame else None,
+        "open": one_dimensional("open"),
+        "high": one_dimensional("high"),
+        "low": one_dimensional("low"),
+        "close": one_dimensional("close"),
+        "volume": one_dimensional("volume"),
+        "turnover": one_dimensional("turnover") if "turnover" in frame else None,
         "currency": "CNY",
         "adjustment": "qfq",
         "source": source,
