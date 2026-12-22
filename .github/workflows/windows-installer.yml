@@ -11,7 +11,7 @@ on:
       - "feature/**"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -41,13 +41,18 @@ jobs:
         shell: cmd
         run: installer\build_windows.bat
 
-      - name: Upload installer
+      - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: DaxiaAI-Windows-Installer-V3.5
-          path: |
-            installer/Output/*.exe
-            dist/**/*.exe
+          path: installer/Output/DaxiaAI_Setup.exe
+          if-no-files-found: error
+
+      - name: Upload standalone EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DaxiaAI-Portable-EXE-V3.5
+          path: dist/DaxiaAI.exe
           if-no-files-found: error
 
 
