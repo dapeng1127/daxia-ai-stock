@@ -367,6 +367,8 @@ with tempfile.TemporaryDirectory() as tmp:
     batch_cfg["scan"]["require_liquidity_pass"] = False
     batch_cfg["scan"]["require_quarterly_proxy"] = False
     batch_cfg["scan"]["require_weekly_buy_signal"] = False
+    # Keep REJECT rows in this integration fixture so persistence is tested for all 200 scanned symbols.
+    batch_cfg["observation_pool"]["track_rejected"] = True
     batch_scan = scan_market(str(batch_db), batch_cfg)
     assert len(batch_scan) == 200
     assert batch_scan["final_pass"].astype(bool).all()
