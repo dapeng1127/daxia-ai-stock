@@ -84,24 +84,53 @@ def _fetch_yahoo(market: str, symbol: str, start: str) -> pd.DataFrame:
 def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
     import akshare as ak
 
-    frame = ak.stock_zh_a_hist_em(
-        symbol=symbol,
-        period="daily",
-        start_date=start.replace("-", ""),
-        end_date=date.today().strftime("%Y%m%d"),
-        adjust="qfq",
-    )
+    end_date = date.today().strftime("%Y%m%d")
+    primary_error = None
+    frame = None
+    try:
+        frame = ak.stock_zh_a_hist_em(
+            symbol=symbol,
+            period="daily",
+            start_date=start.replace("-", ""),
+            end_date=end_date,
+            adjust="qfq",
+        )
+    except Exception as exc:
+        primary_error = exc
+
+    source = "Eastmoney via AKShare"
+    if frame is None or frame.empty:
+        # Eastmoney Push2 may temporarily rate-limit cloud IPs. Fall back to
+        # Sina's daily-history endpoint rather than returning an empty result.
+        try:
+            prefix = "sh" if str(symbol).startswith("6") else "sz"
+            frame = ak.stock_zh_a_daily(
+                symbol=f"{prefix}{symbol}",
+                start_date=start.replace("-", ""),
+                end_date=end_date,
+                adjust="qfq",
+            )
+            source = "Sina via AKShare fallback"
+        except Exception as fallback_error:
+            if primary_error is not None:
+                raise RuntimeError(
+                    f"Eastmoney provider failed: {primary_error}; "
+                    f"Sina fallback failed: {fallback_error}"
+                ) from fallback_error
+            raise
+
     if frame is None or frame.empty:
         return pd.DataFrame()
+
     rename = {
         "日期": "date", "开盘": "open", "收盘": "close",
         "最高": "high", "最低": "low", "成交量": "volume",
-        "成交额": "turnover",
+        "成交额": "turnover", "amount": "turnover",
     }
     frame = frame.rename(columns=rename)
     required = ["date", "open", "high", "low", "close", "volume"]
     if any(c not in frame.columns for c in required):
-        raise ValueError(f"A股行情字段不完整：{symbol}")
+        raise ValueError(f"A股行情字段不完整：{symbol}，实际字段：{list(frame.columns)}")
     return pd.DataFrame({
         "date": pd.to_datetime(frame["date"]).dt.strftime("%Y-%m-%d"),
         "symbol": symbol,
@@ -114,7 +143,7 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
         "turnover": frame["turnover"] if "turnover" in frame else None,
         "currency": "CNY",
         "adjustment": "qfq",
-        "source": "Eastmoney via AKShare",
+        "source": source,
     })
 
 
