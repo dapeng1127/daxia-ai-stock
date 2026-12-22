@@ -118,3 +118,9 @@ Windows构建电脑需要Python 3.11和Inno Setup 6，运行`installer/build_win
 - Windows CI 固定使用 setup-python 提供的 python 解释器执行 pip 与 PyInstaller，不再使用 `py -3` 启动器选择机器上其他 Python 版本。
 - 打包后自检失败时输出 JSON 模块级报告，便于定位冻结环境缺失项。
 - 修复本轮 CI 发现的 Python 解释器错配：安装依赖的 Python 与实际执行 PyInstaller 的 Python 必须一致。
+
+
+## V3.5.0-beta.9 数据覆盖透明度
+- 行情更新完成后展示本地股票名单数、已有行情数、达到100个交易日历史数据的股票数、无行情数、日线总数及最新行情日期。
+- 增加数据覆盖统计函数及离线回归测试，明确区分“发现了股票代码”和“已成功获取历史行情”。
+- 扫描失败时保存完整错误堆栈至本地日志目录。
