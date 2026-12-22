@@ -130,3 +130,11 @@ Windows构建电脑需要Python 3.11和Inno Setup 6，运行`installer/build_win
 - GUI-frozen Windows executables can have sys.stdout/sys.stderr set to None. Some provider/library code writes diagnostic output to these streams and may raise `'NoneType' object has no attribute 'write'`.
 - Initialize missing stdout/stderr to a writable null stream before importing the desktop UI or market-data providers.
 - This is a defensive compatibility fix for the observed discovery exception; the next packaged build must still be verified on the user's Windows machine and the discovery traceback retained if it persists.
+
+
+## V3.5.0-beta.11 首次历史行情窗口优化
+- 修正首次下载历史行情从2010年开始导致每只股票拉取数据过大、首轮100只股票耗时过长的问题。
+- 首次建库默认抓取最近550个自然日，目标是覆盖约一年半交易历史，通常足够满足100交易日技术扫描；实际覆盖仍以交易所交易日和数据源返回为准。
+- 已有行情的增量更新仍向前重叠7个自然日，避免最新交易日修正遗漏。
+- 空股票池提示改为引导用户先点击“发现股票”，不再误导用户导入CSV。
+- 新增首轮与增量起始日期单元测试。
