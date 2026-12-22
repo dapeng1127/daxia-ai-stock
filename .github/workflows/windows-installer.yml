@@ -3,6 +3,8 @@ name: Build DaxiaAI Windows Installer
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "15 2 * * 1-5"
   push:
     branches:
       - main
@@ -47,3 +49,21 @@ jobs:
             installer/Output/*.exe
             dist/**/*.exe
           if-no-files-found: error
+
+
+  live-market-smoke:
+    name: Scheduled live market data smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install market data dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Probe A-share and US daily market data
+        run: python tests/live_market_smoke.py
