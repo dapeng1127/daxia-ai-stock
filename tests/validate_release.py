@@ -297,3 +297,85 @@ from datetime import date
 from daxia.market_fetch import _history_start
 assert _history_start(None, today=date(2026, 12, 22)) == "2025-06-20"
 assert _history_start("2026-12-18", today=date(2026, 12, 22), lookback_days=7) == "2026-12-11"
+
+
+# End-to-end offline batch test: 100 CN + 100 US symbols, history coverage,
+# technical scan, observation-pool persistence and CSV export.
+from daxia.market_fetch import market_data_health
+from daxia.scanner import scan_market
+from daxia.observer import update_pool, get_pool, export_pool
+
+with tempfile.TemporaryDirectory() as tmp:
+    batch_db = Path(tmp) / "batch.sqlite3"
+    pool_db = Path(tmp) / "pool.sqlite3"
+    export_dir = Path(tmp) / "exports"
+    con = connect(batch_db)
+    for market, prefix, currency in [("CN", "60", "CNY"), ("US", "US", "USD")]:
+        for n in range(100):
+            symbol = (f"{600000+n:06d}" if market == "CN" else f"TEST{n:03d}")
+            con.execute(
+                "INSERT INTO symbol_master(market,symbol,company_name,currency,active) VALUES(?,?,?,?,1)",
+                (market, symbol, f"Test {symbol}", currency)
+            )
+    con.commit()
+    con.close()
+
+    dates = pd.bdate_range("2025-01-01", periods=160)
+    def mock_cn(symbol, start):
+        base = 10.0 + (int(symbol[-2:]) / 100.0)
+        values = [base + i * 0.02 + (i % 5) * 0.01 for i in range(len(dates))]
+        return pd.DataFrame({
+            "date": dates.strftime("%Y-%m-%d"), "symbol": symbol, "market": "CN",
+            "open": values, "high": [v*1.01 for v in values],
+            "low": [v*0.99 for v in values], "close": values,
+            "volume": 1000000, "turnover": [v*1000000 for v in values], "currency": "CNY"
+        })
+    def mock_yahoo(market, symbol, start):
+        base = 100.0 + (int(symbol[-3:]) / 10.0)
+        values = [base + i * 0.03 + (i % 7) * 0.02 for i in range(len(dates))]
+        return pd.DataFrame({
+            "date": dates.strftime("%Y-%m-%d"), "symbol": symbol, "market": market,
+            "open": values, "high": [v*1.01 for v in values],
+            "low": [v*0.99 for v in values], "close": values,
+            "volume": 2000000, "turnover": None, "currency": "USD"
+        })
+
+    import daxia.market_fetch as fetch_module
+    original_cn, original_yahoo = fetch_module._fetch_cn, fetch_module._fetch_yahoo
+    fetch_module._fetch_cn, fetch_module._fetch_yahoo = mock_cn, mock_yahoo
+    try:
+        cn_result = update_existing_symbols(str(batch_db), market_filter="CN", pause_seconds=0)
+        us_result = update_existing_symbols(str(batch_db), market_filter="US", pause_seconds=0)
+    finally:
+        fetch_module._fetch_cn, fetch_module._fetch_yahoo = original_cn, original_yahoo
+
+    assert cn_result["symbols"] == 100 and cn_result["updated_symbols"] == 100
+    assert us_result["symbols"] == 100 and us_result["updated_symbols"] == 100
+    assert not cn_result["errors"] and not us_result["errors"]
+    assert cn_result["rows_inserted"] == 16000
+    assert us_result["rows_inserted"] == 16000
+
+    cn_health = market_data_health(str(batch_db), "CN", 100)
+    us_health = market_data_health(str(batch_db), "US", 100)
+    assert cn_health["symbols_with_minimum_history"] == 100
+    assert us_health["symbols_with_minimum_history"] == 100
+    assert cn_health["total_daily_bars"] == 16000
+    assert us_health["total_daily_bars"] == 16000
+
+    batch_cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    batch_cfg["scan"]["require_fundamental_pass"] = False
+    batch_cfg["scan"]["require_liquidity_pass"] = False
+    batch_cfg["scan"]["require_quarterly_proxy"] = False
+    batch_cfg["scan"]["require_weekly_buy_signal"] = False
+    batch_scan = scan_market(str(batch_db), batch_cfg)
+    assert len(batch_scan) == 200
+    assert batch_scan["final_pass"].astype(bool).all()
+    pool_changes = update_pool(batch_scan, str(pool_db), batch_cfg)
+    saved_pool = get_pool(str(pool_db))
+    assert len(saved_pool) == 200
+    exported_pool, exported_history = export_pool(str(pool_db), str(export_dir))
+    assert len(exported_pool) == 200
+    assert (export_dir / "observation_pool.csv").exists()
+    assert (export_dir / "observation_history.csv").exists()
+
+print("100+100 batch, 100-day coverage, technical scan, observation-pool and export integration passed.")
