@@ -124,3 +124,9 @@ Windows构建电脑需要Python 3.11和Inno Setup 6，运行`installer/build_win
 - 行情更新完成后展示本地股票名单数、已有行情数、达到100个交易日历史数据的股票数、无行情数、日线总数及最新行情日期。
 - 增加数据覆盖统计函数及离线回归测试，明确区分“发现了股票代码”和“已成功获取历史行情”。
 - 扫描失败时保存完整错误堆栈至本地日志目录。
+
+
+## V3.5.0-beta.10 Windows GUI stream compatibility
+- GUI-frozen Windows executables can have sys.stdout/sys.stderr set to None. Some provider/library code writes diagnostic output to these streams and may raise `'NoneType' object has no attribute 'write'`.
+- Initialize missing stdout/stderr to a writable null stream before importing the desktop UI or market-data providers.
+- This is a defensive compatibility fix for the observed discovery exception; the next packaged build must still be verified on the user's Windows machine and the discovery traceback retained if it persists.
