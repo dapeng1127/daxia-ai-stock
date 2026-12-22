@@ -289,3 +289,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert health["symbols_with_minimum_history"] == 1
     assert health["symbols_without_data"] == 1
     assert health["total_daily_bars"] == 105
+
+
+# First-time history bootstrap is bounded but long enough for technical indicators;
+# incremental updates overlap the last stored date to repair recent corrections.
+from datetime import date
+from daxia.market_fetch import _history_start
+assert _history_start(None, today=date(2026, 12, 22)) == "2025-06-20"
+assert _history_start("2026-12-18", today=date(2026, 12, 22), lookback_days=7) == "2026-12-11"
