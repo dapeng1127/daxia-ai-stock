@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Callable
 import tempfile
 import time
 
@@ -32,6 +33,16 @@ def _last_date(db_path: str, market: str, symbol: str) -> str | None:
         return row[0] if row and row[0] else None
     finally:
         con.close()
+
+
+
+def _history_start(last_date: str | None, today: date | None = None,
+                   lookback_days: int = 7, initial_history_days: int = 550) -> str:
+    """Choose a bounded first-load window or a small incremental overlap."""
+    today = today or date.today()
+    if last_date:
+        return (pd.Timestamp(last_date) - pd.Timedelta(days=lookback_days)).strftime("%Y-%m-%d")
+    return (today - timedelta(days=initial_history_days)).strftime("%Y-%m-%d")
 
 
 def _yahoo_symbol(market: str, symbol: str) -> str:
@@ -124,7 +135,7 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
         return {
             "symbols": 0, "updated_symbols": 0, "rows_inserted": 0,
             "rows_replaced": 0, "errors": [],
-            "message": (f"{market_filter}市场没有已导入的股票名单。请先导入对应市场的行情CSV，再更新。" if market_filter else "股票名单为空。请先导入一份含股票代码的行情CSV，建立观察名单后再自动更新。"),
+            "message": (f"{market_filter}市场股票名单为空。请先点击对应市场的“发现股票”建立名单，再更新行情。" if market_filter else "股票名单为空。请先点击对应市场的“发现股票”建立名单，再更新行情。"),
         }
 
     totals = {"symbols": len(symbols), "updated_symbols": 0, "rows_inserted": 0,
@@ -132,7 +143,7 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
     for index, (market, symbol, _currency) in enumerate(symbols, start=1):
         try:
             last = _last_date(db_path, market, symbol)
-            start = (pd.Timestamp(last) - pd.Timedelta(days=lookback_days)).strftime("%Y-%m-%d") if last else "2010-01-01"
+            start = _history_start(last, lookback_days=lookback_days)
             frame = pd.DataFrame()
             last_error = None
             for attempt in range(3):
