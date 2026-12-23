@@ -3,3 +3,4 @@ numpy>=1.26.0
 pyinstaller>=6.10.0
 yfinance>=0.2.54
 akshare>=1.16.0
+py-mini-racer>=0.6.0
