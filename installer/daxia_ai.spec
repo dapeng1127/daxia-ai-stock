@@ -7,7 +7,7 @@ ROOT = Path(SPECPATH).resolve().parent
 datas = []
 binaries = []
 hiddenimports = []
-for package in ["pandas", "numpy", "yfinance", "akshare", "curl_cffi"]:
+for package in ["pandas", "numpy", "yfinance", "akshare", "curl_cffi", "py_mini_racer"]:
     d, b, h = collect_all(package)
     datas += d
     binaries += b
