@@ -166,7 +166,7 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
     })
 
 
-def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds: float = 0.4, market_filter: str | None = None, progress_callback: Callable[[dict], None] | None = None, max_symbols: int | None = None) -> dict:
+def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds: float = 2.0, market_filter: str | None = None, progress_callback: Callable[[dict], None] | None = None, max_symbols: int | None = None) -> dict:
     """
     Incrementally update symbols already present in symbol_master.
     It intentionally does not claim to discover the complete global listed universe.
@@ -208,7 +208,14 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
                     last_error = exc
                     if attempt < 2:
                         totals["retried_symbols"] += 1
-                        time.sleep(1.5 * (attempt + 1))
+                        # Back off more aggressively when a provider rate-limits or resets
+                        # the connection; short retries can worsen IP throttling.
+                        message = str(exc).lower()
+                        rate_limited = any(token in message for token in (
+                            "rate limit", "too many requests", "429", "connection reset",
+                            "远程主机强迫关闭", "连接被重置", "请求过于频繁",
+                        ))
+                        time.sleep((8.0 if rate_limited else 2.0) * (attempt + 1))
             if last_error is not None:
                 raise last_error
             if frame.empty:
