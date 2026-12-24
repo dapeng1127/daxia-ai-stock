@@ -353,6 +353,22 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
                 continue
             if test_col:
                 frame = frame[frame[test_col].astype(str).str.upper().isin(["N", "0", "FALSE"])]
+            # The exchange directory contains ETFs, rights, warrants, units, and
+            # preferred shares as well as ordinary equity. The stock scanner is
+            # for regular equities, not every exchange-listed instrument.
+            if "etf" in frame.columns:
+                frame = frame[frame["etf"].astype(str).str.upper().isin(["N", "0", "FALSE"])]
+            if name_col:
+                security_names = frame[name_col].fillna("").astype(str)
+                description = security_names.str.rsplit(" - ", n=1).str[-1]
+                common = description.str.contains(
+                    r"\b(?:common stock|common shares?|ordinary shares?|capital stock|"
+                    r"american depositary (?:shares?|receipts?)|depositary shares? representing ordinary shares?)\b",
+                    case=False, regex=True, na=False,
+                )
+                frame = frame[common]
+            # Reject non-equity suffix syntax; keep genuine class tickers such as BRK.B.
+            frame = frame[frame[symbol_col].astype(str).str.fullmatch(r"[A-Za-z]{1,5}(?:\.[A-Za-z])?", na=False)]
             entries.extend(_normalize_symbol_list("US", frame.rename(columns={symbol_col: "symbol", name_col: "name"} if name_col else {symbol_col: "symbol"})))
         source = "Nasdaq Trader symbol directories"
 
