@@ -371,7 +371,8 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
         entries = []
         for frame in frames:
             frame.columns = [str(c).strip().lower().replace(" ", "_") for c in frame.columns]
-            symbol_col = next((c for c in ("nasdaq_symbol", "act_symbol") if c in frame.columns), None)
+            # Nasdaq-traded file specifies Symbol as its canonical identifier.
+            symbol_col = next((c for c in ("symbol", "nasdaq_symbol", "act_symbol") if c in frame.columns), None)
             name_col = next((c for c in ("security_name",) if c in frame.columns), None)
             test_col = next((c for c in ("test_issue",) if c in frame.columns), None)
             if symbol_col is None:
