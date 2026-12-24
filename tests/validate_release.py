@@ -469,7 +469,7 @@ print("Eastmoney cooldown regression passed.")
 
 # A single identical provider adjustment ratio must preserve the OHLC identity.
 # This fixture cannot be used to repair or invent a missing quote.
-from daxia.market_fetch import _fetch_yahoo
+from daxia.market_fetch import _fetch_yahoo, _completed_day_cutoff
 import yfinance
 raw = pd.DataFrame({"Open": [1.1, 8.0], "High": [1.1, 7.0], "Low": [1.1, 6.0],
                     "Close": [1.1, 7.5], "Adj Close": [0.99, 6.75], "Volume": [10, 20]},
@@ -477,7 +477,17 @@ raw = pd.DataFrame({"Open": [1.1, 8.0], "High": [1.1, 7.0], "Low": [1.1, 6.0],
 with patch.object(yfinance, "Ticker") as ticker:
     ticker.return_value.history.return_value = raw
     prices = _fetch_yahoo("US", "FIXT", "2026-01-01")
-    ticker.return_value.history.assert_called_once_with(start="2026-01-01", auto_adjust=False, actions=False, raise_errors=True)
+    ticker.return_value.history.assert_called_once_with(start="2026-01-01", end=_completed_day_cutoff("US").isoformat(), auto_adjust=False, actions=False, raise_errors=True)
 assert prices.loc[0, "open"] == prices.loc[0, "high"] == prices.loc[0, "low"] == prices.loc[0, "close"]
 assert prices.loc[1, "high"] < prices.loc[1, "open"], "Do not hide inconsistent provider quotes"
 print("Consistent adjustment ratio regression passed.")
+
+
+# Daily scans may run while the exchange is open; an unfinished candle is not
+# a completed daily bar. Verify boundaries in each exchange timezone.
+from datetime import datetime, timezone
+assert _completed_day_cutoff("US", datetime(2026,12,24,16,30,tzinfo=timezone.utc)).isoformat() == "2026-12-24"
+assert _completed_day_cutoff("US", datetime(2026,12,24,21,15,tzinfo=timezone.utc)).isoformat() == "2026-12-25"
+assert _completed_day_cutoff("CN", datetime(2026,12,24,6,55,tzinfo=timezone.utc)).isoformat() == "2026-12-24"
+assert _completed_day_cutoff("CN", datetime(2026,12,24,7,15,tzinfo=timezone.utc)).isoformat() == "2026-12-25"
+print("Completed session cutoff regression passed.")
