@@ -75,9 +75,20 @@ def _fetch_yahoo(market: str, symbol: str, start: str) -> pd.DataFrame:
     import yfinance as yf
 
     ticker = yf.Ticker(_yahoo_symbol(market, symbol))
-    frame = ticker.history(start=start, auto_adjust=True, actions=False, raise_errors=True)
+    frame = ticker.history(start=start, auto_adjust=False, actions=False, raise_errors=True)
     if frame is None or frame.empty:
         return pd.DataFrame()
+    # Apply the provider's adjustment ratio consistently to every OHLC field.
+    # yfinance's auto_adjust substitutes Adj Close directly while multiplying
+    # other prices; equal raw prices may then differ by one floating-point ULP.
+    # Never substitute a missing adjusted close or repair inconsistent input.
+    if "Adj Close" not in frame.columns:
+        raise ValueError("Yahoo did not supply adjusted close")
+    factor = frame["Adj Close"] / frame["Close"]
+    factor = factor.where((factor > 0) & (factor < float("inf")) & (frame["Close"] > 0))
+    frame = frame.copy()
+    for column in ("Open", "High", "Low", "Close"):
+        frame[column] = frame[column] * factor
     frame = frame.reset_index()
     date_col = "Date" if "Date" in frame.columns else "Datetime"
     out = pd.DataFrame({
@@ -256,8 +267,19 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
                 totals["updated_symbols"] += 1
             if stats["rejected"]:
                 reasons = rejected["reject_reason"].value_counts().to_dict() if "reject_reason" in rejected else {}
+                # Report only dates and relative discrepancies, not quote data.
+                sample = []
+                for _, row in rejected.head(5).iterrows():
+                    detail = {"date": str(row.get("date")), "reason": str(row.get("reject_reason"))}
+                    if detail["reason"] == "最高价低于其他价格":
+                        upper = max(row["open"], row["low"], row["close"])
+                        detail["relative_gap"] = float((upper - row["high"]) / upper)
+                    elif detail["reason"] == "最低价高于其他价格":
+                        lower = min(row["open"], row["high"], row["close"])
+                        detail["relative_gap"] = float((row["low"] - lower) / lower)
+                    sample.append(detail)
                 totals["errors"].append(
-                    f"{market}:{symbol} 有 {stats['rejected']} 行未通过校验; 原因: {reasons}"
+                    f"{market}:{symbol} 有 {stats['rejected']} 行未通过校验; 原因: {reasons}; 诊断: {sample}"
                 )
         except Exception as exc:
             totals["errors"].append(f"{market}:{symbol}：{type(exc).__name__}: {exc}")
@@ -348,10 +370,18 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
             return list(unique.values())
 
         errors = []
+        def fetch_sina_listing():
+            # AKShare 1.20.46 renamed this interface. Resolve it only when
+            # needed so a missing fallback cannot break the primary call.
+            method = getattr(ak, "stock_zh_a_spot_sina", None)
+            if method is None:
+                method = getattr(ak, "stock_zh_a_spot")
+            return method()
+
         sources = [
-            ("AKShare A-share code list", ak.stock_info_a_code_name),
-            ("Eastmoney A-share listing via AKShare (fallback)", ak.stock_zh_a_spot_em),
-            ("Sina A-share listing via AKShare (fallback)", ak.stock_zh_a_spot),
+            ("AKShare A-share code list", lambda: ak.stock_info_a_code_name()),
+            ("Eastmoney A-share listing via AKShare (fallback)", lambda: ak.stock_zh_a_spot_em()),
+            ("Sina A-share listing via AKShare (fallback)", fetch_sina_listing),
         ]
         for source, fetch in sources:
             if source.startswith("Eastmoney") and _cn_em_is_blocked():
