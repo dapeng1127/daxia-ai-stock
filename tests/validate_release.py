@@ -388,12 +388,14 @@ from unittest.mock import patch
 from daxia.market_fetch import discover_and_register_symbols
 with tempfile.TemporaryDirectory() as tmp:
     db_path = str(Path(tmp) / "listing_fallback.sqlite3")
-    listing = pd.DataFrame({"代码": [f"{i:06d}" for i in range(1, 101)],
-                            "名称": [f"Fixture {i}" for i in range(1, 101)]})
+    codes = ([f"{i:06d}" for i in range(1, 2001)]
+             + [f"{600000+i:06d}" for i in range(2000)]
+             + [f"{920000+i:06d}" for i in range(100)])
+    listing = pd.DataFrame({"代码": codes, "名称": [f"Fixture {i}" for i in range(len(codes))]})
     with patch.object(akshare, "stock_info_a_code_name", side_effect=ConnectionError("fixture reset")), \
          patch.object(akshare, "stock_zh_a_spot_em", return_value=listing):
         discovery = discover_and_register_symbols(db_path, "CN")
-    assert discovery["registered_total"] == 100
+    assert discovery["registered_total"] == 4100
     assert "fallback" in discovery["source"]
     con = connect(db_path)
     try:
@@ -401,6 +403,22 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         con.close()
 print("A-share listing fallback regression passed (synthetic fixture only).")
+
+with tempfile.TemporaryDirectory() as tmp:
+    db_path = str(Path(tmp) / "sina_listing.sqlite3")
+    prefixed = listing.copy()
+    prefixed["代码"] = prefixed["代码"].map(lambda s: ("sh" if s.startswith("6") else "bj" if s.startswith("92") else "sz") + s)
+    with patch.object(akshare, "stock_info_a_code_name", return_value=listing.iloc[:100]), \
+         patch.object(akshare, "stock_zh_a_spot_em", side_effect=ConnectionError("fixture reset")), \
+         patch.object(akshare, "stock_zh_a_spot", return_value=prefixed):
+        discovery = discover_and_register_symbols(db_path, "CN")
+    assert discovery["registered_total"] == 4100 and "Sina" in discovery["source"]
+    con = connect(db_path)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM symbol_master WHERE symbol IN ('000001','600000','920000')").fetchone()[0] == 3
+    finally:
+        con.close()
+print("Independent Sina listing and incomplete-list rejection regression passed.")
 
 
 # US directory lists non-equities as well. Test the stock-only selection without
@@ -416,6 +434,8 @@ with tempfile.TemporaryDirectory() as tmp:
         "AAA|Sample bond ETF|Y|N\n"
         "AAC+|Sample - Warrants|N|N\n"
         "AAC=|Sample - Units|N|N\n"
+        "AAC.U|Sample - Units consisting of Common Stock and Warrants|N|N\n"
+        "AAC.W|Sample - Warrants to purchase Common Stock|N|N\n"
         "ABR-D|Sample - Preferred Stock|N|N\n"
         "TEST|Test - Common Stock|N|Y\n"
     ).encode()
