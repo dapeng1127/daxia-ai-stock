@@ -52,14 +52,43 @@ def code_regression(directory):
     require(result["inserted"] == 1 and symbols == [("000001",)],
             "Leading-zero stock identifier was corrupted")
 
-def run(market, report):
+def seed_cn_benchmark(db, report):
+    # Independent diagnostic population, never treated as full-market discovery.
+    # Source: CSI official index constituent listing via documented AKShare API.
+    import akshare as ak
+    frame = ak.index_stock_cons_weight_csindex(symbol="000300")
+    require(frame is not None and not frame.empty, "CSI 300 constituent list unavailable")
+    codes = frame["成分券代码"].astype(str).str.strip()
+    names = frame["成分券名称"].astype(str)
+    valid = {s: n for s, n in zip(codes, names)
+             if len(s) == 6 and s.isdigit()}
+    sample = sorted(s for s in valid if s.startswith("6"))[:50] + \
+             sorted(s for s in valid if s.startswith(("0", "3")))[:50]
+    require(len(sample) == SIZE, "Benchmark did not supply 50 Shanghai and 50 Shenzhen constituents")
+    report["benchmark_list_source"] = "CSI 300 constituents via AKShare"
+    report["benchmark_list_date"] = str(frame["日期"].astype(str).max())
+    con = connect(db)
+    try:
+        con.executemany("INSERT INTO symbol_master(market,symbol,company_name,currency,active) VALUES(?,?,?,?,1)",
+                        [("CN", s, valid[s], "CNY") for s in sample])
+        con.commit()
+    finally:
+        con.close()
+    return len(sample)
+
+def run(market, report, benchmark=False):
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         code_regression(directory)
         report["identifier_regression"] = "pass"
         db = str(directory / "market.sqlite")
-        discovery = discover_and_register_symbols(db, market)
-        report["discovery"] = discovery["registered_total"]
+        if benchmark:
+            report["benchmark_only"] = True
+            report["discovery"] = seed_cn_benchmark(db, report)
+        else:
+            discovery = discover_and_register_symbols(db, market)
+            report["discovery"] = discovery["registered_total"]
+            report["discovery_source"] = discovery["source"]
         selected = [symbol for m, symbol, _ in _symbols(db) if m == market][:SIZE]
         report["selected"] = selected
         require(len(selected) == SIZE, f"Expected {SIZE} discovered symbols; got {len(selected)}")
@@ -80,16 +109,18 @@ def run(market, report):
         con = connect(db)
         try:
             rows = con.execute(
-                "SELECT symbol,COUNT(*),MAX(date) FROM daily_bars "
+                "SELECT symbol,COUNT(*),MAX(date),MIN(date) FROM daily_bars "
                 "WHERE market=? GROUP BY symbol", (market,)
             ).fetchall()
         finally:
             con.close()
-        actual = {symbol: (count, latest) for symbol, count, latest in rows}
+        actual = {symbol: (count, latest, first) for symbol, count, latest, first in rows}
         covered = {s for s in selected if actual.get(s, (0, None))[0] >= MINIMUM}
         report["covered"] = len(covered)
         report["missing_or_short"] = [
-            {"symbol": s, "bars": actual.get(s, (0, None))[0]}
+            {"symbol": s, "bars": actual.get(s, (0, None, None))[0],
+             "latest_date": actual.get(s, (0, None, None))[1],
+             "first_date": actual.get(s, (0, None, None))[2]}
             for s in selected if s not in covered
         ]
         report["unexpected_symbols"] = sorted(set(actual) - set(selected))
@@ -158,6 +189,19 @@ def main():
     except Exception as exc:
         report["failure"] = f"{type(exc).__name__}: {exc}"
         traceback.print_exc()
+        if market == "CN" and report.get("identifier_regression") == "pass" and "discovery" not in report:
+            print("Full-market list failed; running separately labeled CSI300 benchmark diagnostic.", flush=True)
+            benchmark = {"market": "CN", "required_symbols": SIZE, "minimum_bars": MINIMUM,
+                         "status": "fail", "benchmark_only": True}
+            try:
+                run("CN", benchmark, benchmark=True)
+                benchmark["status"] = "pass"
+            except Exception as diagnostic_error:
+                benchmark["failure"] = f"{type(diagnostic_error).__name__}: {diagnostic_error}"
+                traceback.print_exc()
+            report["benchmark"] = benchmark
+            print(f"CN benchmark: {benchmark['status']}; coverage {benchmark.get('covered', 0)}/100; "
+                  f"offline {benchmark.get('offline', 'not_run')}. Full-market discovery still failed.", flush=True)
     finally:
         path = Path(f"acceptance-{market}.json")
         path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
