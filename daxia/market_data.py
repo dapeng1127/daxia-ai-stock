@@ -81,7 +81,8 @@ def import_csv(csv_path, db_path):
     csv_path = Path(csv_path)
     if not csv_path.exists():
         raise FileNotFoundError(f"找不到CSV文件：{csv_path}")
-    raw = pd.read_csv(csv_path, encoding="utf-8-sig")
+    # Preserve identifiers such as Shenzhen stock code 000001 before numeric conversion.
+    raw = pd.read_csv(csv_path, encoding="utf-8-sig", dtype=str)
     if raw.empty:
         raise ValueError("CSV没有数据行，只有表头或文件为空。")
     clean, rejected = normalize_frame(raw)
