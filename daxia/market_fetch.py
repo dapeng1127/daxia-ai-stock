@@ -11,6 +11,22 @@ import pandas as pd
 from daxia.market_data import connect, import_csv
 
 
+# Honor Eastmoney's advised cooldown rather than retrying the same
+# rate-limited endpoint for every ticker in a hundred-symbol batch.
+_cn_eastmoney_blocked_until = 0.0
+
+def _cn_em_is_blocked():
+    return time.monotonic() < _cn_eastmoney_blocked_until
+
+def _cn_em_record_failure(error):
+    global _cn_eastmoney_blocked_until
+    message = str(error).lower()
+    if any(token in message for token in (
+        "rate limit", "too many requests", "429", "限流", "请求过于频繁",
+    )):
+        _cn_eastmoney_blocked_until = max(_cn_eastmoney_blocked_until, time.monotonic() + 45 * 60)
+
+
 def _symbols(db_path: str) -> list[tuple[str, str, str | None]]:
     con = connect(db_path)
     try:
@@ -87,23 +103,28 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
     end_date = date.today().strftime("%Y%m%d")
     primary_error = None
     frame = None
-    try:
-        frame = ak.stock_zh_a_hist_em(
-            symbol=symbol,
-            period="daily",
-            start_date=start.replace("-", ""),
-            end_date=end_date,
-            adjust="qfq",
-        )
-    except Exception as exc:
-        primary_error = exc
+    if not _cn_em_is_blocked():
+        try:
+            frame = ak.stock_zh_a_hist_em(
+                symbol=symbol,
+                period="daily",
+                start_date=start.replace("-", ""),
+                end_date=end_date,
+                adjust="qfq",
+            )
+        except Exception as exc:
+            primary_error = exc
+            _cn_em_record_failure(exc)
+    else:
+        primary_error = RuntimeError("Eastmoney cooldown active; no request sent")
 
     source = "Eastmoney via AKShare"
     if frame is None or frame.empty:
         # Eastmoney Push2 may temporarily rate-limit cloud IPs. Fall back to
         # Sina's daily-history endpoint rather than returning an empty result.
         try:
-            prefix = "sh" if str(symbol).startswith("6") else "sz"
+            prefix = ("sh" if str(symbol).startswith("6") else
+                      "bj" if str(symbol).startswith(("4", "8", "92")) else "sz")
             frame = ak.stock_zh_a_hist_sina(
                 symbol=f"{prefix}{symbol}",
                 start_date=start.replace("-", ""),
@@ -234,8 +255,9 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
             if stats["inserted"] or stats["replaced"]:
                 totals["updated_symbols"] += 1
             if stats["rejected"]:
+                reasons = rejected["reject_reason"].value_counts().to_dict() if "reject_reason" in rejected else {}
                 totals["errors"].append(
-                    f"{market}:{symbol} 有 {stats['rejected']} 行未通过校验"
+                    f"{market}:{symbol} 有 {stats['rejected']} 行未通过校验; 原因: {reasons}"
                 )
         except Exception as exc:
             totals["errors"].append(f"{market}:{symbol}：{type(exc).__name__}: {exc}")
@@ -315,6 +337,8 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
             source = "AKShare A-share code list"
         except Exception as primary_error:
             try:
+                if _cn_em_is_blocked():
+                    raise RuntimeError("Eastmoney cooldown active; no request sent")
                 frame = ak.stock_zh_a_spot_em()
                 entries = _normalize_symbol_list("CN", frame)
                 entries = [item for item in entries if len(item[1]) == 6 and item[1].isdigit()]
@@ -322,6 +346,7 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
                     raise RuntimeError("Eastmoney listing returned fewer than 100 valid A-share codes")
                 source = "Eastmoney A-share listing via AKShare (fallback)"
             except Exception as fallback_error:
+                _cn_em_record_failure(fallback_error)
                 raise RuntimeError(
                     f"A-share listing failed: {primary_error}; "
                     f"Eastmoney listing fallback failed: {fallback_error}"
