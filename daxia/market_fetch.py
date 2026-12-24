@@ -326,31 +326,46 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
         raise ValueError("市场筛选仅支持 CN/US/HK")
     if market == "CN":
         import akshare as ak
-        # The exchange listing API can fail independently of price history.
-        # Try one documented alternate provider, without repeatedly hammering a failing endpoint.
-        try:
-            frame = ak.stock_info_a_code_name()
+        # A failed exchange constituent request can invalidate the aggregate.
+        # Try each alternative at most once. Do not retry a rate-limited provider.
+        def validate_cn_listing(frame):
             entries = _normalize_symbol_list("CN", frame)
-            entries = [item for item in entries if len(item[1]) == 6 and item[1].isdigit()]
-            if len({item[1] for item in entries}) < 100:
-                raise RuntimeError("Exchange listing returned fewer than 100 valid A-share codes")
-            source = "AKShare A-share code list"
-        except Exception as primary_error:
+            unique = {}
+            for m, symbol, name, currency in entries:
+                # Sina returns exchange-prefixed identifiers, unlike other sources.
+                if symbol.startswith(("SH", "SZ", "BJ")):
+                    symbol = symbol[2:]
+                if len(symbol) == 6 and symbol.isdigit() and symbol.startswith(("0", "3", "6", "4", "8", "92")):
+                    unique[symbol] = (m, symbol, name, currency)
+            codes = list(unique)
+            counts = (sum(s.startswith("6") for s in codes),
+                      sum(s.startswith(("0", "3")) for s in codes),
+                      sum(s.startswith(("4", "8", "92")) for s in codes))
+            # Conservative sanity checks, not a claim of exact market completeness.
+            # Do not silently label a partial response as whole-market discovery.
+            if len(codes) < 4000 or counts[0] < 1000 or counts[1] < 1000 or counts[2] < 100:
+                raise RuntimeError(f"Incomplete A-share listing: {len(codes)} valid codes; SH/SZ/BJ={counts}")
+            return list(unique.values())
+
+        errors = []
+        sources = [
+            ("AKShare A-share code list", ak.stock_info_a_code_name),
+            ("Eastmoney A-share listing via AKShare (fallback)", ak.stock_zh_a_spot_em),
+            ("Sina A-share listing via AKShare (fallback)", ak.stock_zh_a_spot),
+        ]
+        for source, fetch in sources:
+            if source.startswith("Eastmoney") and _cn_em_is_blocked():
+                errors.append("Eastmoney cooldown active; no request sent")
+                continue
             try:
-                if _cn_em_is_blocked():
-                    raise RuntimeError("Eastmoney cooldown active; no request sent")
-                frame = ak.stock_zh_a_spot_em()
-                entries = _normalize_symbol_list("CN", frame)
-                entries = [item for item in entries if len(item[1]) == 6 and item[1].isdigit()]
-                if len({item[1] for item in entries}) < 100:
-                    raise RuntimeError("Eastmoney listing returned fewer than 100 valid A-share codes")
-                source = "Eastmoney A-share listing via AKShare (fallback)"
-            except Exception as fallback_error:
-                _cn_em_record_failure(fallback_error)
-                raise RuntimeError(
-                    f"A-share listing failed: {primary_error}; "
-                    f"Eastmoney listing fallback failed: {fallback_error}"
-                ) from fallback_error
+                entries = validate_cn_listing(fetch())
+                break
+            except Exception as exc:
+                if source.startswith("Eastmoney"):
+                    _cn_em_record_failure(exc)
+                errors.append(f"{source}: {exc}")
+        else:
+            raise RuntimeError("A-share listing failed: " + "; ".join(errors))
     elif market == "HK":
         import akshare as ak
         frame = ak.stock_hk_spot_em()
@@ -392,7 +407,14 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
                     r"american depositary (?:shares?|receipts?)|depositary shares? representing ordinary shares?)\b",
                     case=False, regex=True, na=False,
                 )
-                frame = frame[common]
+                # A warrant/unit description can mention its underlying common
+                # shares; the positive match alone must not admit that instrument.
+                derivative = description.str.contains(
+                    r"\b(?:warrants?|units?|rights? to (?:purchase|subscribe)|preferred (?:stock|shares?)|"
+                    r"notes?|debentures?|bonds?)\b",
+                    case=False, regex=True, na=False,
+                )
+                frame = frame[common & ~derivative]
             # Reject non-equity suffix syntax; keep genuine class tickers such as BRK.B.
             frame = frame[frame[symbol_col].astype(str).str.fullmatch(r"[A-Za-z]{1,5}(?:\.[A-Za-z])?", na=False)]
             entries.extend(_normalize_symbol_list("US", frame.rename(columns={symbol_col: "symbol", name_col: "name"} if name_col else {symbol_col: "symbol"})))
