@@ -304,9 +304,28 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
         raise ValueError("市场筛选仅支持 CN/US/HK")
     if market == "CN":
         import akshare as ak
-        frame = ak.stock_info_a_code_name()
-        entries = _normalize_symbol_list("CN", frame)
-        source = "AKShare A-share code list"
+        # The exchange listing API can fail independently of price history.
+        # Try one documented alternate provider, without repeatedly hammering a failing endpoint.
+        try:
+            frame = ak.stock_info_a_code_name()
+            entries = _normalize_symbol_list("CN", frame)
+            entries = [item for item in entries if len(item[1]) == 6 and item[1].isdigit()]
+            if len({item[1] for item in entries}) < 100:
+                raise RuntimeError("Exchange listing returned fewer than 100 valid A-share codes")
+            source = "AKShare A-share code list"
+        except Exception as primary_error:
+            try:
+                frame = ak.stock_zh_a_spot_em()
+                entries = _normalize_symbol_list("CN", frame)
+                entries = [item for item in entries if len(item[1]) == 6 and item[1].isdigit()]
+                if len({item[1] for item in entries}) < 100:
+                    raise RuntimeError("Eastmoney listing returned fewer than 100 valid A-share codes")
+                source = "Eastmoney A-share listing via AKShare (fallback)"
+            except Exception as fallback_error:
+                raise RuntimeError(
+                    f"A-share listing failed: {primary_error}; "
+                    f"Eastmoney listing fallback failed: {fallback_error}"
+                ) from fallback_error
     elif market == "HK":
         import akshare as ak
         frame = ak.stock_hk_spot_em()
