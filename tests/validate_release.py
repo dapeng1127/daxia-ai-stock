@@ -401,3 +401,29 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         con.close()
 print("A-share listing fallback regression passed (synthetic fixture only).")
+
+
+# US directory lists non-equities as well. Test the stock-only selection without
+# pretending these mock directory entries are live quotes.
+from io import BytesIO
+with tempfile.TemporaryDirectory() as tmp:
+    db_path = str(Path(tmp) / "us_stock_types.sqlite3")
+    directory = (
+        "Nasdaq Symbol|Security Name|ETF|Test Issue\n"
+        "AAPL|Apple Inc. - Common Stock|N|N\n"
+        "BRK.B|Berkshire Hathaway - Class B Common Stock|N|N\n"
+        "BABA|Alibaba Group - American Depositary Shares|N|N\n"
+        "AAA|Sample bond ETF|Y|N\n"
+        "AAC+|Sample - Warrants|N|N\n"
+        "AAC=|Sample - Units|N|N\n"
+        "ABR-D|Sample - Preferred Stock|N|N\n"
+        "TEST|Test - Common Stock|N|Y\n"
+    ).encode()
+    with patch("urllib.request.urlopen", side_effect=lambda *a, **k: BytesIO(directory)):
+        discovery = discover_and_register_symbols(db_path, "US")
+    con = connect(db_path)
+    try:
+        assert {row[0] for row in con.execute("SELECT symbol FROM symbol_master")} == {"AAPL", "BRK.B", "BABA"}
+    finally:
+        con.close()
+print("US regular-equity listing regression passed (synthetic fixture only).")
