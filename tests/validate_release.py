@@ -410,7 +410,7 @@ with tempfile.TemporaryDirectory() as tmp:
     prefixed["代码"] = prefixed["代码"].map(lambda s: ("sh" if s.startswith("6") else "bj" if s.startswith("92") else "sz") + s)
     with patch.object(akshare, "stock_info_a_code_name", return_value=listing.iloc[:100]), \
          patch.object(akshare, "stock_zh_a_spot_em", side_effect=ConnectionError("fixture reset")), \
-         patch.object(akshare, "stock_zh_a_spot", return_value=prefixed):
+         patch.object(akshare, "stock_zh_a_spot_sina", return_value=prefixed, create=True):
         discovery = discover_and_register_symbols(db_path, "CN")
     assert discovery["registered_total"] == 4100 and "Sina" in discovery["source"]
     con = connect(db_path)
@@ -465,3 +465,19 @@ try:
 finally:
     market_fetch_module._cn_eastmoney_blocked_until = original_cooldown
 print("Eastmoney cooldown regression passed.")
+
+
+# A single identical provider adjustment ratio must preserve the OHLC identity.
+# This fixture cannot be used to repair or invent a missing quote.
+from daxia.market_fetch import _fetch_yahoo
+import yfinance
+raw = pd.DataFrame({"Open": [1.1, 8.0], "High": [1.1, 7.0], "Low": [1.1, 6.0],
+                    "Close": [1.1, 7.5], "Adj Close": [0.99, 6.75], "Volume": [10, 20]},
+                   index=pd.DatetimeIndex(["2026-01-05", "2026-01-06"], name="Date"))
+with patch.object(yfinance, "Ticker") as ticker:
+    ticker.return_value.history.return_value = raw
+    prices = _fetch_yahoo("US", "FIXT", "2026-01-01")
+    ticker.return_value.history.assert_called_once_with(start="2026-01-01", auto_adjust=False, actions=False, raise_errors=True)
+assert prices.loc[0, "open"] == prices.loc[0, "high"] == prices.loc[0, "low"] == prices.loc[0, "close"]
+assert prices.loc[1, "high"] < prices.loc[1, "open"], "Do not hide inconsistent provider quotes"
+print("Consistent adjustment ratio regression passed.")
