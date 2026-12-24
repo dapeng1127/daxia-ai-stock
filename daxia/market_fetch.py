@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Callable
 import tempfile
@@ -71,11 +72,23 @@ def _yahoo_symbol(market: str, symbol: str) -> str:
     return symbol
 
 
+def _completed_day_cutoff(market: str, now=None) -> date:
+    """Exclusive date limit for daily bars; do not use a still-open session."""
+    zone, hour = {"US": ("America/New_York", 16), "CN": ("Asia/Shanghai", 15),
+                  "HK": ("Asia/Hong_Kong", 16)}[market]
+    local = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(zone))
+    # Conservative 15-minute buffer; early-close days may wait until regular
+    # close, and weekends/holidays rely on the provider's actual calendar.
+    closed = (local.hour, local.minute) >= (hour, 15)
+    return local.date() + timedelta(days=int(closed))
+
+
 def _fetch_yahoo(market: str, symbol: str, start: str) -> pd.DataFrame:
     import yfinance as yf
 
     ticker = yf.Ticker(_yahoo_symbol(market, symbol))
-    frame = ticker.history(start=start, auto_adjust=False, actions=False, raise_errors=True)
+    cutoff = _completed_day_cutoff(market)
+    frame = ticker.history(start=start, end=cutoff.isoformat(), auto_adjust=False, actions=False, raise_errors=True)
     if frame is None or frame.empty:
         return pd.DataFrame()
     # Apply the provider's adjustment ratio consistently to every OHLC field.
@@ -91,6 +104,8 @@ def _fetch_yahoo(market: str, symbol: str, start: str) -> pd.DataFrame:
         frame[column] = frame[column] * factor
     frame = frame.reset_index()
     date_col = "Date" if "Date" in frame.columns else "Datetime"
+    # Guard against an upstream provider ignoring its exclusive end date.
+    frame = frame.loc[pd.to_datetime(frame[date_col]).dt.date < cutoff].reset_index(drop=True)
     out = pd.DataFrame({
         "date": pd.to_datetime(frame[date_col]).dt.strftime("%Y-%m-%d"),
         "symbol": symbol,
@@ -111,7 +126,8 @@ def _fetch_yahoo(market: str, symbol: str, start: str) -> pd.DataFrame:
 def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
     import akshare as ak
 
-    end_date = date.today().strftime("%Y%m%d")
+    cutoff = _completed_day_cutoff("CN")
+    end_date = (cutoff - timedelta(days=1)).strftime("%Y%m%d")
     primary_error = None
     frame = None
     if not _cn_em_is_blocked():
@@ -179,6 +195,10 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
             value = value.iloc[:, 0]
         return value.reset_index(drop=True)
 
+    observed_dates = pd.to_datetime(frame["date"], errors="coerce")
+    frame = frame.loc[observed_dates.isna() | (observed_dates.dt.date < cutoff)].reset_index(drop=True)
+    if frame.empty:
+        return pd.DataFrame()
     dates = pd.to_datetime(one_dimensional("date"), errors="coerce")
     if dates.isna().all():
         raise ValueError(f"A股行情日期字段无法解析：{symbol}")
@@ -198,7 +218,7 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
     })
 
 
-def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds: float = 2.0, market_filter: str | None = None, progress_callback: Callable[[dict], None] | None = None, max_symbols: int | None = None) -> dict:
+def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds: float = 2.0, market_filter: str | None = None, progress_callback: Callable[[dict], None] | None = None, max_symbols: int | None = None, symbol_offset: int = 0) -> dict:
     """
     Incrementally update symbols already present in symbol_master.
     It intentionally does not claim to discover the complete global listed universe.
@@ -209,6 +229,7 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
         if market_filter not in {"CN", "US", "HK"}:
             raise ValueError("市场筛选仅支持 CN/US/HK")
         symbols = [item for item in symbols if item[0] == market_filter]
+    symbols = symbols[max(0, int(symbol_offset)):]
     if max_symbols is not None:
         symbols = symbols[:max(0, int(max_symbols))]
     if not symbols:
