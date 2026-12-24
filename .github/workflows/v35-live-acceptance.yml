@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 07aa2c8fcbf367be0da88ce509e534f21f5ac587
+          ref: cc00582ea34648e57635fcabc3c98e0b717dcb80
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 07aa2c8fcbf367be0da88ce509e534f21f5ac587
+          ref: cc00582ea34648e57635fcabc3c98e0b717dcb80
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
