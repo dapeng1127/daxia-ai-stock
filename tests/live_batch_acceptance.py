@@ -56,16 +56,34 @@ def seed_cn_benchmark(db, report):
     # Independent diagnostic population, never treated as full-market discovery.
     # Source: CSI official index constituent listing via documented AKShare API.
     import akshare as ak
-    frame = ak.index_stock_cons_weight_csindex(symbol="000300")
-    require(frame is not None and not frame.empty, "CSI 300 constituent list unavailable")
-    codes = frame["成分券代码"].astype(str).str.strip()
-    names = frame["成分券名称"].astype(str)
-    valid = {s: n for s, n in zip(codes, names)
-             if len(s) == 6 and s.isdigit()}
-    sample = sorted(s for s in valid if s.startswith("6"))[:50] + \
-             sorted(s for s in valid if s.startswith(("0", "3")))[:50]
-    require(len(sample) == SIZE, "Benchmark did not supply 50 Shanghai and 50 Shenzhen constituents")
-    report["benchmark_list_source"] = "CSI 300 constituents via AKShare"
+    try:
+        frame = ak.index_stock_cons_csindex(symbol="000985")
+        codes = frame["成分券代码"].astype(str).str.strip()
+        names = frame["成分券名称"].astype(str)
+        valid = {s: n for s, n in zip(codes, names)
+                 if len(s) == 6 and s.isdigit() and s.startswith(("0","3","6","92"))}
+        require(len(valid) >= 4000, "CSI All Share directory incomplete")
+        sample = (sorted(s for s in valid if s.startswith("6"))[:45] +
+                  sorted(s for s in valid if s.startswith(("0","3")))[:45] +
+                  sorted(s for s in valid if s.startswith("92"))[:10])
+        require(len(sample) == SIZE, "CSI All Share diagnostic needs 45 SH, 45 SZ, 10 BJ")
+        report["benchmark_list_source"] = "CSI All Share (000985) constituents via AKShare, NOT full-market universe"
+        report["benchmark_population"] = len(valid)
+        report["benchmark_composition"] = "45 SH, 45 SZ, 10 BJ"
+    except Exception as all_share_error:
+        report["all_share_list_error"] = str(all_share_error)
+        frame = ak.index_stock_cons_weight_csindex(symbol="000300")
+        require(frame is not None and not frame.empty, "CSI 300 constituent list unavailable")
+        codes = frame["成分券代码"].astype(str).str.strip()
+        names = frame["成分券名称"].astype(str)
+        valid = {s: n for s, n in zip(codes, names)
+                 if len(s) == 6 and s.isdigit()}
+        sample = (sorted(s for s in valid if s.startswith("6"))[:50] +
+                  sorted(s for s in valid if s.startswith(("0","3")))[:50])
+        require(len(sample) == SIZE, "Benchmark did not supply 50 Shanghai and 50 Shenzhen constituents")
+        report["benchmark_list_source"] = "CSI 300 constituents via AKShare"
+        report["benchmark_population"] = len(valid)
+        report["benchmark_composition"] = "50 SH, 50 SZ"
     report["benchmark_list_date"] = str(frame["日期"].astype(str).max())
     con = connect(db)
     try:
@@ -75,6 +93,53 @@ def seed_cn_benchmark(db, report):
     finally:
         con.close()
     return len(sample)
+
+def verify_offline(db, market, covered, directory, report):
+    directory.mkdir(parents=True, exist_ok=True)
+    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    cfg["alerts"]["database"] = str(directory / "alerts.sqlite")
+    cfg["alerts"]["email"]["enabled"] = False
+    pool = str(directory / "pool.sqlite")
+    cfg["observation_pool"]["database"] = pool
+    report["offline"] = "not_run"
+    if covered:
+        def blocked(*args, **kwargs):
+            raise RuntimeError("Network use is forbidden during offline acceptance")
+        with patch.object(socket.socket, "connect", blocked), \
+             patch.object(socket.socket, "connect_ex", blocked), \
+             patch.object(socket, "getaddrinfo", blocked):
+            scanner = scan_market(db, cfg, fundamentals_path=str(directory / "absent.csv"),
+                                  market_filter=market)
+            require(not scanner.empty, "No scanner rows for downloaded history")
+            actual_scan = set(scanner["symbol"])
+            require(actual_scan == covered,
+                    f"Scanner mismatch: {len(actual_scan)} rows, {len(covered)} covered")
+            candidates, events, email = run_alerts(scanner, cfg)
+            require(email["status"] == "disabled", "Unexpected external notification")
+            update_pool(candidates, pool, cfg)
+            expected = {str(r.symbol) for _, r in candidates.iterrows()
+                        if classify(r, cfg) != "REJECT"
+                        or cfg["observation_pool"].get("track_rejected", False)}
+            saved = get_pool(pool)
+            exported, history = export_pool(pool, directory / "exports")
+            require(set(saved["symbol"]) == expected == set(exported["symbol"]),
+                    "Default observation-pool membership/export mismatch")
+            require((directory / "exports" / "observation_pool.csv").is_file()
+                    and (directory / "exports" / "observation_history.csv").is_file(),
+                    "Missing pool export files")
+            report["scanned"] = len(scanner)
+            report["default_observation_pool"] = len(saved)
+            # Persist every classified row in a separate diagnostic database.
+            # This verifies persistence even if the actual strategy has zero signals.
+            cfg["observation_pool"]["track_rejected"] = True
+            diagnostic_pool = str(directory / "diagnostic.sqlite")
+            update_pool(candidates, diagnostic_pool, cfg)
+            check = get_pool(diagnostic_pool)
+            require(set(check["symbol"]) == covered,
+                    "Diagnostic observation persistence mismatch")
+            report["diagnostic_persisted"] = len(check)
+            report["offline"] = "pass"
+
 
 def run(market, report, benchmark=False):
     with tempfile.TemporaryDirectory() as tmp:
@@ -126,49 +191,44 @@ def run(market, report, benchmark=False):
         report["unexpected_symbols"] = sorted(set(actual) - set(selected))
         print(f"{market} usable history: {len(covered)}/{SIZE}", flush=True)
 
-        cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-        cfg["alerts"]["database"] = str(directory / "alerts.sqlite")
-        cfg["alerts"]["email"]["enabled"] = False
-        pool = str(directory / "pool.sqlite")
-        cfg["observation_pool"]["database"] = pool
-        report["offline"] = "not_run"
-        if covered:
-            def blocked(*args, **kwargs):
-                raise RuntimeError("Network use is forbidden during offline acceptance")
-            with patch.object(socket.socket, "connect", blocked), \
-                 patch.object(socket.socket, "connect_ex", blocked), \
-                 patch.object(socket, "getaddrinfo", blocked):
-                scanner = scan_market(db, cfg, fundamentals_path=str(directory / "absent.csv"),
-                                      market_filter=market)
-                require(not scanner.empty, "No scanner rows for downloaded history")
-                actual_scan = set(scanner["symbol"])
-                require(actual_scan == covered,
-                        f"Scanner mismatch: {len(actual_scan)} rows, {len(covered)} covered")
-                candidates, events, email = run_alerts(scanner, cfg)
-                require(email["status"] == "disabled", "Unexpected external notification")
-                update_pool(candidates, pool, cfg)
-                expected = {str(r.symbol) for _, r in candidates.iterrows()
-                            if classify(r, cfg) != "REJECT"
-                            or cfg["observation_pool"].get("track_rejected", False)}
-                saved = get_pool(pool)
-                exported, history = export_pool(pool, directory / "exports")
-                require(set(saved["symbol"]) == expected == set(exported["symbol"]),
-                        "Default observation-pool membership/export mismatch")
-                require((directory / "exports" / "observation_pool.csv").is_file()
-                        and (directory / "exports" / "observation_history.csv").is_file(),
-                        "Missing pool export files")
-                report["scanned"] = len(scanner)
-                report["default_observation_pool"] = len(saved)
-                # Persist every classified row in a separate diagnostic database.
-                # This verifies persistence even if the actual strategy has zero signals.
-                cfg["observation_pool"]["track_rejected"] = True
-                diagnostic_pool = str(directory / "diagnostic.sqlite")
-                update_pool(candidates, diagnostic_pool, cfg)
-                check = get_pool(diagnostic_pool)
-                require(set(check["symbol"]) == covered,
-                        "Diagnostic observation persistence mismatch")
-                report["diagnostic_persisted"] = len(check)
-                report["offline"] = "pass"
+        verify_offline(db, market, covered, directory, report)
+
+        # The exact original 100-symbol batch remains a distinct strict gate.
+        # Add ten next discovered stocks to show qualified coverage without
+        # hiding genuinely short-history listings or the original failure.
+        if market == "US" and len(covered) < SIZE and result["updated_symbols"] == SIZE:
+            supplemental = {"status": "fail", "purpose": "additional coverage, not substitution",
+                            "first_batch_covered": len(covered)}
+            report["supplemental"] = supplemental
+            try:
+                extra = [s for m, s, _ in _symbols(db) if m == market][SIZE:SIZE+10]
+                supplemental["extra_selected"] = extra
+                require(len(extra) == 10, "Need 10 additional discovered symbols")
+                extra_result = update_existing_symbols(db, market_filter=market, max_symbols=10,
+                                                       symbol_offset=SIZE, progress_callback=progress)
+                supplemental["extra_update"] = {k: extra_result[k] for k in ("symbols","updated_symbols",
+                                                        "rows_inserted","rows_replaced","errors")}
+                con = connect(db)
+                try:
+                    combined = dict(con.execute("SELECT symbol,COUNT(*) FROM daily_bars WHERE market=? GROUP BY symbol",
+                                                (market,)).fetchall())
+                finally:
+                    con.close()
+                expected_all = set(selected + extra)
+                qualified = {s for s in expected_all if combined.get(s,0) >= MINIMUM}
+                supplemental["total_requested"] = len(expected_all)
+                supplemental["total_updated"] = len(set(combined) & expected_all)
+                supplemental["total_covered"] = len(qualified)
+                supplemental["missing_or_short"] = [{"symbol":s,"bars":combined.get(s,0)} for s in sorted(expected_all-qualified)]
+                require(not (set(combined)-expected_all), "Unexpected identifiers in extended sample")
+                verify_offline(db, market, qualified, directory / "supplemental", supplemental)
+                require(supplemental["total_updated"] == len(expected_all), "Supplemental quote failure")
+                require(len(qualified) >= SIZE, "Fewer than 100 qualified symbols in combined sample")
+                require(not result["errors"] and not extra_result["errors"], "Rejected rows remain")
+                supplemental["status"] = "pass"
+            except Exception as extra_error:
+                supplemental["failure"] = f"{type(extra_error).__name__}: {extra_error}"
+            print(f'US supplemental: {supplemental["status"]}; coverage {supplemental.get("total_covered",0)}/110; original gate unchanged', flush=True)
 
         require(result["symbols"] == SIZE and result["updated_symbols"] == SIZE,
                 "Not all requested symbols were updated")
@@ -190,7 +250,7 @@ def main():
         report["failure"] = f"{type(exc).__name__}: {exc}"
         traceback.print_exc()
         if market == "CN" and report.get("identifier_regression") == "pass" and "discovery" not in report:
-            print("Full-market list failed; running separately labeled CSI300 benchmark diagnostic.", flush=True)
+            print("Full-market list failed; running separately labeled broad index benchmark diagnostic.", flush=True)
             benchmark = {"market": "CN", "required_symbols": SIZE, "minimum_bars": MINIMUM,
                          "status": "fail", "benchmark_only": True}
             try:
