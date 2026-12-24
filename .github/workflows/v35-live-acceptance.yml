@@ -1,0 +1,74 @@
+name: DaxiaAI V3.5 live acceptance
+# Runs from default branch; checkout the isolated acceptance candidate.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 2 * * 1-5'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v35-live-acceptance.yml'
+permissions:
+  contents: read
+concurrency:
+  group: daxia-v35-live-acceptance
+  cancel-in-progress: false
+jobs:
+  batch:
+    name: ${{ matrix.market }} real data and offline scan (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        market: [CN, US]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: acceptance/v3.5-20261224
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install candidate requirements
+        run: python -m pip install -r requirements.txt
+      - name: Real batch and offline acceptance
+        run: python -u tests/live_batch_acceptance.py ${{ matrix.market }}
+      - name: Save acceptance metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v35-acceptance-${{ matrix.market }}
+          path: acceptance-${{ matrix.market }}.json
+          if-no-files-found: warn
+          retention-days: 14
+  windows-candidate:
+    name: Build candidate only after both live batch gates pass
+    needs: batch
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: acceptance/v3.5-20261224
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install candidate requirements
+        run: python -m pip install -r requirements.txt
+      - name: Existing source regression suite
+        run: python tests/validate_release.py
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build and self-test Windows app
+        shell: cmd
+        run: installer\build_windows.bat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DaxiaAI-v35-acceptance-candidate
+          path: |
+            dist/DaxiaAI.exe
+            installer/Output/DaxiaAI_Setup.exe
+          if-no-files-found: error
+          retention-days: 14
