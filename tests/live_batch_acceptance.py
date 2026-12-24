@@ -1,0 +1,181 @@
+"""Live acceptance checks: exact first 100 discovered symbols per desktop market.
+
+No dummy quotes, no substitutions for failed symbols. Outputs only metadata and
+counts, not market-data files. Offline scan uses a temporary local database with
+outbound Python network connections blocked. Run from repo root:
+  python tests/live_batch_acceptance.py CN
+  python tests/live_batch_acceptance.py US
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import pandas as pd
+from daxia.market_data import connect, import_csv
+from daxia.market_fetch import (
+    _symbols, discover_and_register_symbols, market_data_health,
+    update_existing_symbols,
+)
+from daxia.scanner import scan_market
+from daxia.alerts import run_alerts
+from daxia.observer import classify, update_pool, get_pool, export_pool
+
+SIZE = 100
+MINIMUM = 100
+
+def require(test, message):
+    if not test:
+        raise AssertionError(message)
+
+def code_regression(directory):
+    # This fixture verifies only symbol formatting, not live data availability.
+    csv = directory / "identity.csv"
+    db = directory / "identity.sqlite"
+    csv.write_text(
+        "date,symbol,market,open,high,low,close,volume\n"
+        "2026-01-02,000001,CN,10,11,9,10.5,1000\n",
+        encoding="utf-8",
+    )
+    result, _ = import_csv(csv, db)
+    with connect(db) as con:
+        symbols = con.execute("SELECT symbol FROM daily_bars").fetchall()
+    require(result["inserted"] == 1 and symbols == [("000001",)],
+            "Leading-zero stock identifier was corrupted")
+
+def run(market, report):
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        code_regression(directory)
+        report["identifier_regression"] = "pass"
+        db = str(directory / "market.sqlite")
+        discovery = discover_and_register_symbols(db, market)
+        report["discovery"] = discovery["registered_total"]
+        selected = [symbol for m, symbol, _ in _symbols(db) if m == market][:SIZE]
+        report["selected"] = selected
+        require(len(selected) == SIZE, f"Expected {SIZE} discovered symbols; got {len(selected)}")
+
+        def progress(p):
+            if p["current"] % 10 == 0 or p["current"] == SIZE:
+                print(f'{market} progress {p["current"]}/{p["total"]}, '
+                      f'updated {p["updated_symbols"]}, rejected/errors {p["failed_symbols"]}',
+                      flush=True)
+
+        # Same discovery, updater, batch size and throttling used by desktop.
+        result = update_existing_symbols(db, market_filter=market, max_symbols=SIZE,
+                                         progress_callback=progress)
+        report["update"] = {k: result[k] for k in (
+            "symbols", "updated_symbols", "rows_inserted", "rows_replaced",
+            "retried_symbols", "failed_symbols", "errors")}
+        report["health"] = market_data_health(db, market, MINIMUM)
+        con = connect(db)
+        try:
+            rows = con.execute(
+                "SELECT symbol,COUNT(*),MAX(date) FROM daily_bars "
+                "WHERE market=? GROUP BY symbol", (market,)
+            ).fetchall()
+        finally:
+            con.close()
+        actual = {symbol: (count, latest) for symbol, count, latest in rows}
+        covered = {s for s in selected if actual.get(s, (0, None))[0] >= MINIMUM}
+        report["covered"] = len(covered)
+        report["missing_or_short"] = [
+            {"symbol": s, "bars": actual.get(s, (0, None))[0]}
+            for s in selected if s not in covered
+        ]
+        report["unexpected_symbols"] = sorted(set(actual) - set(selected))
+        print(f"{market} usable history: {len(covered)}/{SIZE}", flush=True)
+
+        cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+        cfg["alerts"]["database"] = str(directory / "alerts.sqlite")
+        cfg["alerts"]["email"]["enabled"] = False
+        pool = str(directory / "pool.sqlite")
+        cfg["observation_pool"]["database"] = pool
+        report["offline"] = "not_run"
+        if covered:
+            def blocked(*args, **kwargs):
+                raise RuntimeError("Network use is forbidden during offline acceptance")
+            with patch.object(socket.socket, "connect", blocked), \
+                 patch.object(socket.socket, "connect_ex", blocked), \
+                 patch.object(socket, "getaddrinfo", blocked):
+                scanner = scan_market(db, cfg, fundamentals_path=str(directory / "absent.csv"),
+                                      market_filter=market)
+                require(not scanner.empty, "No scanner rows for downloaded history")
+                actual_scan = set(scanner["symbol"])
+                require(actual_scan == covered,
+                        f"Scanner mismatch: {len(actual_scan)} rows, {len(covered)} covered")
+                candidates, events, email = run_alerts(scanner, cfg)
+                require(email["status"] == "disabled", "Unexpected external notification")
+                update_pool(candidates, pool, cfg)
+                expected = {str(r.symbol) for _, r in candidates.iterrows()
+                            if classify(r, cfg) != "REJECT"
+                            or cfg["observation_pool"].get("track_rejected", False)}
+                saved = get_pool(pool)
+                exported, history = export_pool(pool, directory / "exports")
+                require(set(saved["symbol"]) == expected == set(exported["symbol"]),
+                        "Default observation-pool membership/export mismatch")
+                require((directory / "exports" / "observation_pool.csv").is_file()
+                        and (directory / "exports" / "observation_history.csv").is_file(),
+                        "Missing pool export files")
+                report["scanned"] = len(scanner)
+                report["default_observation_pool"] = len(saved)
+                # Persist every classified row in a separate diagnostic database.
+                # This verifies persistence even if the actual strategy has zero signals.
+                cfg["observation_pool"]["track_rejected"] = True
+                diagnostic_pool = str(directory / "diagnostic.sqlite")
+                update_pool(candidates, diagnostic_pool, cfg)
+                check = get_pool(diagnostic_pool)
+                require(set(check["symbol"]) == covered,
+                        "Diagnostic observation persistence mismatch")
+                report["diagnostic_persisted"] = len(check)
+                report["offline"] = "pass"
+
+        require(result["symbols"] == SIZE and result["updated_symbols"] == SIZE,
+                "Not all requested symbols were updated")
+        require(not report["unexpected_symbols"], "Unexpected identifiers in database")
+        require(len(covered) == SIZE, "Not all requested symbols have 100 valid daily bars")
+        require(not result["errors"], "Updater recorded errors or rejected rows")
+        require(report["offline"] == "pass", "Offline scan/pool not verified")
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("market", choices=["CN", "US"])
+    market = parser.parse_args().market
+    report = {"market": market, "required_symbols": SIZE, "minimum_bars": MINIMUM,
+              "status": "fail"}
+    try:
+        run(market, report)
+        report["status"] = "pass"
+    except Exception as exc:
+        report["failure"] = f"{type(exc).__name__}: {exc}"
+        traceback.print_exc()
+    finally:
+        path = Path(f"acceptance-{market}.json")
+        path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        update = report.get("update", {})
+        print(f"{market}: {report['status']}; updated {update.get('updated_symbols', 0)}/100; "
+              f"coverage {report.get('covered', 0)}/100; offline {report.get('offline', 'not_run')}")
+        summary = os.getenv("GITHUB_STEP_SUMMARY")
+        if summary:
+            with open(summary, "a", encoding="utf-8") as out:
+                out.write(f"## {market} batch acceptance: {report['status']}\n\n")
+                out.write(f"- Updated: {update.get('updated_symbols', 0)}/100\n")
+                out.write(f"- Coverage (100+ daily bars): {report.get('covered', 0)}/100\n")
+                out.write(f"- Offline scan / pool: {report.get('offline', 'not_run')}\n")
+                out.write(f"- Scan rows: {report.get('scanned', 0)}\n")
+                out.write(f"- Actual strategy pool: {report.get('default_observation_pool', 0)}\n")
+                if "failure" in report:
+                    out.write(f"- Failure: {report['failure']}\n")
+    return 0 if report["status"] == "pass" else 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())
