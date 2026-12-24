@@ -381,3 +381,23 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (export_dir / "observation_history.csv").exists()
 
 print("100+100 batch, 100-day coverage, technical scan, observation-pool and export integration passed.")
+
+
+# Provider fallback regression (synthetic listing only; not a live-data pass).
+from unittest.mock import patch
+from daxia.market_fetch import discover_and_register_symbols
+with tempfile.TemporaryDirectory() as tmp:
+    db_path = str(Path(tmp) / "listing_fallback.sqlite3")
+    listing = pd.DataFrame({"代码": [f"{i:06d}" for i in range(1, 101)],
+                            "名称": [f"Fixture {i}" for i in range(1, 101)]})
+    with patch.object(akshare, "stock_info_a_code_name", side_effect=ConnectionError("fixture reset")), \
+         patch.object(akshare, "stock_zh_a_spot_em", return_value=listing):
+        discovery = discover_and_register_symbols(db_path, "CN")
+    assert discovery["registered_total"] == 100
+    assert "fallback" in discovery["source"]
+    con = connect(db_path)
+    try:
+        assert con.execute("SELECT COUNT(*) FROM symbol_master WHERE symbol='000001'").fetchone()[0] == 1
+    finally:
+        con.close()
+print("A-share listing fallback regression passed (synthetic fixture only).")
