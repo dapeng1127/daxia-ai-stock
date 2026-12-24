@@ -419,11 +419,29 @@ with tempfile.TemporaryDirectory() as tmp:
         "ABR-D|Sample - Preferred Stock|N|N\n"
         "TEST|Test - Common Stock|N|Y\n"
     ).encode()
-    with patch("urllib.request.urlopen", side_effect=lambda *a, **k: BytesIO(directory)):
+    # Nasdaq-traded file includes canonical Symbol even if vendor suffix field differs.
+    nasdaq_traded = (
+        "Nasdaq Traded|Symbol|Security Name|ETF|Test Issue|NASDAQ Symbol\n"
+        "Y|MSFT|Microsoft Corporation - Common Stock|N|N|\n"
+        "Y|AAPL|Apple Inc. - Common Stock|N|N|AAPL\n"
+    ).encode()
+    with patch("urllib.request.urlopen", side_effect=[BytesIO(nasdaq_traded), BytesIO(directory)]):
         discovery = discover_and_register_symbols(db_path, "US")
     con = connect(db_path)
     try:
-        assert {row[0] for row in con.execute("SELECT symbol FROM symbol_master")} == {"AAPL", "BRK.B", "BABA"}
+        assert {row[0] for row in con.execute("SELECT symbol FROM symbol_master")} == {"AAPL", "BRK.B", "BABA", "MSFT"}
     finally:
         con.close()
 print("US regular-equity listing regression passed (synthetic fixture only).")
+
+
+# Rate-limited Eastmoney calls must not restart per ticker in a live batch.
+import daxia.market_fetch as market_fetch_module
+original_cooldown = market_fetch_module._cn_eastmoney_blocked_until
+try:
+    market_fetch_module._cn_eastmoney_blocked_until = 0.0
+    market_fetch_module._cn_em_record_failure(RuntimeError("429 rate limit"))
+    assert market_fetch_module._cn_em_is_blocked()
+finally:
+    market_fetch_module._cn_eastmoney_blocked_until = original_cooldown
+print("Eastmoney cooldown regression passed.")
