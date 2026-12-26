@@ -1,0 +1,39 @@
+name: Free two-name historical calendar audit (no release)
+on:
+  push:
+    branches:
+      - diagnostics/free-calendar-cc00582
+    paths:
+      - 'tests/free_calendar_pilot.py'
+      - '.github/workflows/free-calendar-pilot.yml'
+permissions:
+  contents: read
+concurrency:
+  group: free-calendar-cc00582
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Initialize metadata artifact
+        run: |
+          printf '%s\n' '{"purpose":"FREE DATA AVAILABILITY ONLY","status":"sdk_install_not_completed","provider_calls_started":0}' > free-calendar-summary.json
+      - name: Install free AKShare client (no paid service)
+        run: timeout --signal=TERM 100s python -m pip install --disable-pip-version-check --retries 0 --timeout 20 "akshare==1.20.97"
+      - name: Two fixed tickers, one selected API, sequential hard deadlines
+        run: timeout --signal=TERM 70s python tests/free_calendar_pilot.py --output free-calendar-summary.json
+      - name: Keep only aggregate metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: free-historical-calendar-summary
+          path: free-calendar-summary.json
+          if-no-files-found: warn
+          retention-days: 7
