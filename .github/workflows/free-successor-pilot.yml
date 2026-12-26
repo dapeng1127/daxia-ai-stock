@@ -1,0 +1,38 @@
+name: Free single successor event-window audit (no release)
+on:
+  push:
+    branches:
+      - diagnostics/free-successor-cc00582
+    paths:
+      - 'tests/free_successor_pilot.py'
+      - '.github/workflows/free-successor-pilot.yml'
+permissions:
+  contents: read
+concurrency:
+  group: free-successor-cc00582
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Initialize summary
+        run: printf '%s\n' '{"status":"sdk_install_not_completed","provider_calls_started":0}' > free-successor-summary.json
+      - name: Install free pinned client
+        run: timeout --signal=TERM 100s python -m pip install --disable-pip-version-check --retries 0 --timeout 20 "akshare==1.20.97"
+      - name: One fixed successor one hard-limited call
+        run: timeout --signal=TERM 40s python tests/free_successor_pilot.py --output free-successor-summary.json
+      - name: Keep metadata only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: free-successor-summary
+          path: free-successor-summary.json
+          if-no-files-found: warn
+          retention-days: 7
