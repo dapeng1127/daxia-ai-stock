@@ -1,0 +1,39 @@
+name: Independent small historical-data availability pilot (no release)
+on:
+  push:
+    branches:
+      - diagnostics/history-data-cc00582
+    paths:
+      - 'tests/history_data_pilot.py'
+      - '.github/workflows/history-data-pilot.yml'
+permissions:
+  contents: read
+concurrency:
+  group: history-data-cc00582
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Initialize bounded metadata report before installation
+        run: |
+          printf '%s\n' '{"purpose":"DATA AVAILABILITY ONLY","status":"sdk_install_not_completed","session_login_attempts":0,"queries_started":0}' > historical-data-pilot.json
+      - name: Install pinned official SDK only
+        run: timeout --signal=TERM 90s python -m pip install --disable-pip-version-check --retries 0 --timeout 20 "baostock==0.9.4"
+      - name: One sequential session, at most eight queries, no retries
+        run: timeout --signal=TERM 280s python tests/history_data_pilot.py --output historical-data-pilot.json
+      - name: Upload only small aggregate metadata even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: history-data-pilot-summary
+          path: historical-data-pilot.json
+          if-no-files-found: warn
+          retention-days: 7
