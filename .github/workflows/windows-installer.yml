@@ -88,7 +88,7 @@ jobs:
 
   live-market-batch:
     name: 100-symbol CN and US live batch acceptance
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
