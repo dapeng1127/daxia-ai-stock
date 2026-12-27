@@ -1,4 +1,4 @@
-"""Scheduled 100-symbol live batch check for CN and US providers.
+"""Scheduled 500-symbol live batch check for CN and US providers.
 
 This is intentionally a real provider test, not a mocked unit test. It checks
 provider fetch, OHLC validity, CSV normalization and SQLite persistence.
@@ -21,7 +21,7 @@ from daxia.market_fetch import (
     _fetch_cn, _fetch_yahoo, discover_and_register_symbols, _symbols
 )
 
-TARGET = 100
+TARGET = 500
 MIN_BARS = 100
 START = (date.today() - timedelta(days=550)).strftime("%Y-%m-%d")
 PAUSE_SECONDS = 2.0
