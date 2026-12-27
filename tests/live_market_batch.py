@@ -32,7 +32,7 @@ def main() -> int:
         db = str(Path(tmp) / "batch.sqlite3")
         results = {}
         for market in ("CN", "US"):
-            discovery = discover_and_register_symbols(market, db)
+            discovery = discover_and_register_symbols(db, market)
             candidates = [s for m, s, _ in _symbols(db) if m == market]
             sample = candidates[:TARGET]
             if len(sample) < TARGET:
