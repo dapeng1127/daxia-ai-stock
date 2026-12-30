@@ -1,4 +1,4 @@
-"""Isolated CN/US offline SQLite paper trading ledger (Round 3 hardened).
+"""Isolated CN/US offline SQLite paper trading ledger (R4 simulated lifecycle).
 
 Strictly simulated (Paper Trading ONLY). Never connects to any real broker.
 All executed fills are explicitly tagged `price_type="SIMULATED"`.
@@ -20,13 +20,13 @@ Key Round-3 fixes:
 from __future__ import annotations
 
 from datetime import date
-import math
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import sqlite3
 from pathlib import Path
 from typing import Any
 import pandas as pd
 
-from daxia.trading_calendar import next_trading_day
+from daxia.trading_calendar import CalendarCoverageError, is_trading_day, next_trading_day
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
@@ -68,6 +68,36 @@ CREATE TABLE IF NOT EXISTS orders (
     reason TEXT,
     realized_pnl REAL
 );
+-- Keep filled orders in the existing orders table; pending lifecycle audit
+-- is separate to preserve legacy exports and executed-order semantics.
+CREATE TABLE IF NOT EXISTS paper_order_requests (
+    client_order_id TEXT PRIMARY KEY,
+    trade_date TEXT NOT NULL,
+    market TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    qty REAL NOT NULL,
+    reference_price REAL NOT NULL,
+    fill_price REAL NOT NULL,
+    slippage_bps REAL NOT NULL,
+    commission REAL NOT NULL,
+    stamp_duty REAL NOT NULL,
+    cash_required REAL NOT NULL,
+    proceeds REAL NOT NULL,
+    reason TEXT,
+    status TEXT NOT NULL CHECK(status IN ('PENDING','FILLED','CANCELED')),
+    closed_date TEXT
+);
+CREATE INDEX IF NOT EXISTS paper_requests_market_status
+    ON paper_order_requests(market, status);
+CREATE TABLE IF NOT EXISTS paper_order_lot_reservations (
+    client_order_id TEXT NOT NULL,
+    lot_id INTEGER NOT NULL,
+    qty REAL NOT NULL CHECK(qty > 0),
+    PRIMARY KEY (client_order_id, lot_id)
+);
+CREATE INDEX IF NOT EXISTS paper_reserved_lot
+    ON paper_order_lot_reservations(lot_id);
 CREATE TABLE IF NOT EXISTS equity_curve (
     market TEXT NOT NULL,
     trade_date TEXT NOT NULL,
@@ -80,20 +110,42 @@ CREATE TABLE IF NOT EXISTS equity_curve (
 """
 
 
-def _is_valid_pos_num(v: Any) -> bool:
-    try:
-        fv = float(v)
-        return math.isfinite(fv) and fv > 0.0
-    except Exception:
-        return False
+# Four decimal places for money (legacy ledger convention), eight for
+# quotes/shares. Decimal calculations avoid cumulative binary-float drift.
+_MONEY = Decimal("0.0001")
+_SHARE = Decimal("0.00000001")
+_MAX_MONEY = Decimal("10000000000")  # keep SQLite REAL round-trip safe at 4dp
 
 
-def _is_exact_int(v: Any) -> bool:
-    try:
-        fv = float(v)
-        return math.isfinite(fv) and abs(fv - round(fv)) <= 1e-9
-    except Exception:
-        return False
+def _decimal(value: Any) -> Decimal:
+    if isinstance(value, bool):
+        raise ValueError("boolean is not a numeric order input")
+    d = Decimal(str(value))
+    if not d.is_finite():
+        raise ValueError("non-finite numeric input")
+    return d
+
+
+def _money(value: Decimal) -> Decimal:
+    return value.quantize(_MONEY, rounding=ROUND_HALF_UP)
+
+
+def _quantity(value: Any) -> Decimal:
+    d = _decimal(value)
+    if d <= 0 or d > _MAX_MONEY or d.quantize(_SHARE) != d:
+        raise ValueError("quantity must be positive, supported precision <= 8 decimal places")
+    return d
+
+
+def _cash_number(value: Any) -> Decimal:
+    d = _decimal(value)
+    if abs(d) > _MAX_MONEY:
+        raise ValueError("amount exceeds supported ledger precision")
+    return _money(d)
+
+
+def _valid_day(value: Any) -> str:
+    return date.fromisoformat(str(value)[:10]).isoformat()
 
 
 class PaperBroker:
@@ -114,11 +166,27 @@ class PaperBroker:
             "commission_rate_cn": float(pt.get("commission_rate_cn", 0.0005)),
             "stamp_duty_sell_cn": float(pt.get("stamp_duty_sell_cn", 0.001)),
             "commission_rate_us": float(pt.get("commission_rate_us", 0.0005)),
+            "slippage_bps_cn": float(pt.get("slippage_bps_cn", 0.0)),
+            "slippage_bps_us": float(pt.get("slippage_bps_us", 0.0)),
             "cn_t_plus_1": bool(pt.get("cn_t_plus_1", True)),
             "cn_lot_size": int(pt.get("cn_lot_size", 100)),
             "us_lot_size": int(pt.get("us_lot_size", 1)),
             "allow_cn_odd_lot_full_liquidation": bool(pt.get("allow_cn_odd_lot_full_liquidation", True)),
         }
+        for key in ("slippage_bps_cn", "slippage_bps_us"):
+            value = _decimal(self.cfg[key])
+            if not 0 <= value < 10000:
+                raise ValueError(f"{key} must be finite and in [0, 10000)")
+        for key in ("commission_rate_cn", "stamp_duty_sell_cn", "commission_rate_us"):
+            if not 0 <= _decimal(self.cfg[key]) < 1:
+                raise ValueError(f"{key} must be finite and in [0, 1)")
+        if _decimal(self.cfg["commission_rate_cn"]) + _decimal(self.cfg["stamp_duty_sell_cn"]) >= 1:
+            raise ValueError("CN combined sell fees must be below 100%")
+        for key in ("initial_cash_cny", "initial_cash_usd"):
+            if _cash_number(self.cfg[key]) < 0:
+                raise ValueError(f"{key} cannot be negative")
+        if self.cfg["cn_lot_size"] <= 0:
+            raise ValueError("cn_lot_size must be positive")
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -138,6 +206,12 @@ class PaperBroker:
         try:
             con.executescript(SCHEMA)
             con.execute("BEGIN IMMEDIATE")
+            # Additive migration only; no old fill is repriced or reinterpreted.
+            columns = {r[1] for r in con.execute("PRAGMA table_info(orders)")}
+            if "reference_price" not in columns:
+                con.execute("ALTER TABLE orders ADD COLUMN reference_price REAL")
+            if "slippage_bps" not in columns:
+                con.execute("ALTER TABLE orders ADD COLUMN slippage_bps REAL")
             for market, currency, init_cash in (
                 ("CN", "CNY", self.cfg["initial_cash_cny"]),
                 ("US", "USD", self.cfg["initial_cash_usd"]),
@@ -146,7 +220,7 @@ class PaperBroker:
                 if row is None:
                     con.execute(
                         "INSERT INTO accounts(market, currency, initial_cash, cash, updated_at) VALUES(?,?,?,?, 'init')",
-                        (market, currency, init_cash, init_cash),
+                        (market, currency, float(_cash_number(init_cash)), float(_cash_number(init_cash))),
                     )
             # Migrate legacy R2 aggregate positions lacking position_lots entries
             legacy_rows = con.execute(
@@ -180,8 +254,8 @@ class PaperBroker:
         if not rows:
             con.execute("DELETE FROM positions WHERE market=? AND symbol=?", (market, symbol))
             return
-        total_qty = sum(float(r[0]) for r in rows)
-        total_cost = sum(float(r[0]) * float(r[1]) for r in rows)
+        total_qty = sum((_decimal(r[0]) for r in rows), Decimal(0))
+        total_cost = sum((_decimal(r[0]) * _decimal(r[1]) for r in rows), Decimal(0))
         avg_cost = total_cost / total_qty
         earliest_date = str(rows[0][2])
         con.execute(
@@ -189,10 +263,12 @@ class PaperBroker:
                VALUES(?,?,?,?,?)
                ON CONFLICT(market, symbol) DO UPDATE SET
                  qty=excluded.qty, avg_cost=excluded.avg_cost, opened_date=excluded.opened_date""",
-            (market, symbol, total_qty, avg_cost, earliest_date),
+            (market, symbol, float(total_qty), float(avg_cost), earliest_date),
         )
 
     def _lot_is_sellable(self, market: str, acquired_date: str, trade_date: str) -> bool:
+        if str(trade_date)[:10] < str(acquired_date)[:10]:
+            return False
         if market != "CN" or not self.cfg["cn_t_plus_1"]:
             return True
         sellable_from = next_trading_day(
@@ -203,16 +279,45 @@ class PaperBroker:
         ).isoformat()
         return str(trade_date)[:10] >= sellable_from
 
+    def _cash_balance(self, con: sqlite3.Connection, market: str) -> Decimal:
+        row = con.execute("SELECT cash FROM accounts WHERE market=?", (market,)).fetchone()
+        if row is None:
+            raise ValueError(f"Unknown paper account market: {market}")
+        return _cash_number(row[0])
+
+    def _frozen_cash(self, con: sqlite3.Connection, market: str) -> Decimal:
+        rows = con.execute(
+            "SELECT cash_required FROM paper_order_requests "
+            "WHERE market=? AND side='BUY' AND status='PENDING'", (market,)
+        )
+        return sum((_cash_number(row[0]) for row in rows), Decimal(0))
+
     def get_cash(self, market: str) -> float:
-        m = str(market).upper()
+        """Total book cash (includes pending-order reserved cash)."""
         con = self._connect()
         try:
-            row = con.execute("SELECT cash FROM accounts WHERE market=?", (m,)).fetchone()
-            if row is None:
-                raise ValueError(f"Unknown paper account market: {market}")
-            return float(row[0])
+            return float(self._cash_balance(con, str(market).upper()))
         finally:
             con.close()
+
+    def get_cash_breakdown(self, market: str) -> dict[str, float]:
+        """Atomic read of total, available and frozen cash for one market."""
+        con = self._connect()
+        try:
+            con.execute("BEGIN")
+            m = str(market).upper()
+            cash = self._cash_balance(con, m)
+            frozen = self._frozen_cash(con, m)
+            con.execute("COMMIT")
+            return {"cash": float(cash), "available_cash": float(cash-frozen), "frozen_cash": float(frozen)}
+        finally:
+            con.close()
+
+    def get_available_cash(self, market: str) -> float:
+        return self.get_cash_breakdown(market)["available_cash"]
+
+    def get_frozen_cash(self, market: str) -> float:
+        return self.get_cash_breakdown(market)["frozen_cash"]
 
     def get_lots(self, market: str | None = None, symbol: str | None = None) -> list[dict[str, Any]]:
         con = self._connect()
@@ -242,10 +347,48 @@ class PaperBroker:
             for r in rows
         ]
 
+    def _sellable_lots(self, con: sqlite3.Connection, market: str, symbol: str, trade_date: str):
+        rows = con.execute(
+            """SELECT l.id, l.acquired_date, l.qty, l.cost_per_share,
+                      COALESCE(SUM(CASE WHEN p.status='PENDING' THEN r.qty ELSE 0 END), 0)
+               FROM position_lots l
+               LEFT JOIN paper_order_lot_reservations r ON l.id=r.lot_id
+               LEFT JOIN paper_order_requests p ON p.client_order_id=r.client_order_id
+               WHERE l.market=? AND l.symbol=? AND l.qty>1e-9
+               GROUP BY l.id ORDER BY l.acquired_date, l.id""", (market,symbol)
+        ).fetchall()
+        total = sum((_decimal(r[2]) for r in rows), Decimal(0))
+        eligible = []
+        for lot_id, acquired, qty, cost, reserved in rows:
+            if self._lot_is_sellable(market, str(acquired), trade_date):
+                q = _decimal(qty).quantize(_SHARE)
+                r = _decimal(reserved).quantize(_SHARE)
+                eligible.append((lot_id, q, _decimal(cost), max(Decimal(0), q-r)))
+        return total, eligible
+
     def get_sellable_qty(self, market: str, symbol: str, trade_date: str) -> float:
-        m, s = str(market).upper(), str(symbol).upper()
-        lots = self.get_lots(m, s)
-        return float(sum(l["qty"] for l in lots if self._lot_is_sellable(m, l["acquired_date"], trade_date)))
+        """Unreserved quantity eligible for sale at the supplied historical date."""
+        con = self._connect()
+        try:
+            con.execute("BEGIN")
+            _, lots = self._sellable_lots(con, str(market).upper(), str(symbol).upper(), _valid_day(trade_date))
+            con.execute("COMMIT")
+            return float(sum((r[3] for r in lots), Decimal(0)))
+        finally:
+            con.close()
+
+    def get_reserved_qty(self, market: str, symbol: str) -> float:
+        con = self._connect()
+        try:
+            rows = con.execute(
+                """SELECT r.qty FROM paper_order_lot_reservations r
+                   JOIN paper_order_requests p ON r.client_order_id=p.client_order_id
+                   WHERE p.status='PENDING' AND p.market=? AND p.symbol=?""",
+                (str(market).upper(), str(symbol).upper()),
+            )
+            return float(sum((_decimal(r[0]) for r in rows), Decimal(0)))
+        finally:
+            con.close()
 
     def get_positions(self, market: str | None = None) -> dict[tuple[str, str], dict[str, Any]]:
         con = self._connect()
@@ -270,218 +413,309 @@ class PaperBroker:
             for m, s, q, c, d in rows
         }
 
-    def execute_buy(
-        self,
-        client_order_id: str,
-        trade_date: str,
-        market: str,
-        symbol: str,
-        qty: float,
-        price: float,
-        reason: str = "",
-    ) -> dict[str, Any]:
+    def _validate_execution_session(self, market: str, td: str):
+        try:
+            if not is_trading_day(market, td, holidays=self.cn_holidays if market == "CN" else None,
+                                  cfg=self.full_cfg):
+                return {"ok": False, "error": "market_closed", "market": market, "trade_date": td}
+        except CalendarCoverageError:
+            return {"ok": False, "error": "calendar_coverage_missing", "market": market, "trade_date": td}
+        return None
+
+    def _prepare_order(self, client_order_id, trade_date, market, symbol, side, qty, price, reason):
         cid = str(client_order_id or "").strip()
         if not cid:
-            return {"ok": False, "error": "empty_client_order_id"}
-        m, s = str(market).upper(), str(symbol).upper()
+            return None, {"ok": False, "error": "empty_client_order_id"}
+        m, sym, side = str(market).strip().upper(), str(symbol).strip().upper(), str(side).upper()
         if m not in {"CN", "US"}:
-            return {"ok": False, "error": f"unsupported_market:{m}"}
-        if not _is_valid_pos_num(price) or not _is_valid_pos_num(qty):
-            return {"ok": False, "error": "invalid_price_or_qty"}
-
-        qty_f = float(qty)
-        price_f = float(price)
-        if m == "CN":
-            if not _is_exact_int(qty_f):
-                return {"ok": False, "error": "cn_non_integer_qty"}
-            lot = self.cfg["cn_lot_size"]
-            if int(round(qty_f)) % lot != 0:
-                return {"ok": False, "error": f"cn_lot_size_violation:must_be_multiple_of_{lot}"}
-            qty_f = float(int(round(qty_f)))
-
-        comm_rate = self.cfg["commission_rate_cn"] if m == "CN" else self.cfg["commission_rate_us"]
-        gross = qty_f * price_f
-        comm = round(gross * comm_rate, 4)
-        total_cost = round(gross + comm, 4)
-
-        con = self._connect()
+            return None, {"ok": False, "error": f"unsupported_market:{m}"}
+        if side not in {"BUY", "SELL"} or not sym:
+            return None, {"ok": False, "error": "invalid_side_or_symbol"}
         try:
-            con.execute("BEGIN IMMEDIATE")
-            dup = con.execute("SELECT id FROM orders WHERE client_order_id=?", (cid,)).fetchone()
-            if dup is not None:
-                self._safe_rollback(con)
-                return {"ok": False, "error": "duplicate_order", "client_order_id": cid}
-
-            cash_row = con.execute("SELECT cash FROM accounts WHERE market=?", (m,)).fetchone()
-            cash = float(cash_row[0]) if cash_row else 0.0
-            if cash < total_cost:
-                self._safe_rollback(con)
-                return {"ok": False, "error": "insufficient_cash", "cash": cash, "required": total_cost}
-
-            con.execute(
-                """INSERT INTO position_lots(
-                    market, symbol, acquired_date, qty, cost_per_share, client_order_id
-                ) VALUES(?,?,?,?,?,?)""",
-                (m, s, str(trade_date)[:10], qty_f, total_cost / qty_f, cid),
-            )
-            self._sync_aggregate_position(con, m, s)
-            con.execute(
-                "UPDATE accounts SET cash=ROUND(cash-?, 4), updated_at=? WHERE market=?",
-                (total_cost, str(trade_date)[:10], m),
-            )
-            con.execute(
-                """INSERT INTO orders(
-                    client_order_id, trade_date, market, symbol, side, qty, price,
-                    price_type, commission, stamp_duty, reason, realized_pnl
-                ) VALUES(?,?,?,?,?,?,?,'SIMULATED',?,0.0,?,NULL)""",
-                (cid, str(trade_date)[:10], m, s, "BUY", qty_f, price_f, comm, reason),
-            )
-            con.execute("COMMIT")
-            return {
-                "ok": True,
-                "client_order_id": cid,
-                "market": m,
-                "symbol": s,
-                "side": "BUY",
-                "qty": qty_f,
-                "price": price_f,
-                "price_type": "SIMULATED",
-                "commission": comm,
-                "total_cost": total_cost,
-            }
-        except Exception:
-            self._safe_rollback(con)
-            raise
-        finally:
-            con.close()
-
-    def execute_sell(
-        self,
-        client_order_id: str,
-        trade_date: str,
-        market: str,
-        symbol: str,
-        qty: float,
-        price: float,
-        reason: str = "",
-    ) -> dict[str, Any]:
-        cid = str(client_order_id or "").strip()
-        if not cid:
-            return {"ok": False, "error": "empty_client_order_id"}
-        m, s = str(market).upper(), str(symbol).upper()
-        if m not in {"CN", "US"}:
-            return {"ok": False, "error": f"unsupported_market:{m}"}
-        if not _is_valid_pos_num(price) or not _is_valid_pos_num(qty):
-            return {"ok": False, "error": "invalid_price_or_qty"}
-
-        qty_f = float(qty)
-        price_f = float(price)
-        td_str = str(trade_date)[:10]
-        if m == "CN":
-            if not _is_exact_int(qty_f):
-                return {"ok": False, "error": "cn_non_integer_qty"}
-            qty_f = float(int(round(qty_f)))
-
-        comm_rate = self.cfg["commission_rate_cn"] if m == "CN" else self.cfg["commission_rate_us"]
-        duty_rate = self.cfg["stamp_duty_sell_cn"] if m == "CN" else 0.0
-        gross = qty_f * price_f
-        comm = round(gross * comm_rate, 4)
-        duty = round(gross * duty_rate, 4)
-        proceeds = round(gross - comm - duty, 4)
-
-        con = self._connect()
+            td = _valid_day(trade_date)
+        except (ValueError, TypeError):
+            return None, {"ok": False, "error": "invalid_trade_date"}
         try:
-            con.execute("BEGIN IMMEDIATE")
-            dup = con.execute("SELECT id FROM orders WHERE client_order_id=?", (cid,)).fetchone()
-            if dup is not None:
-                self._safe_rollback(con)
-                return {"ok": False, "error": "duplicate_order", "client_order_id": cid}
-
-            all_lots = con.execute(
-                "SELECT id, acquired_date, qty, cost_per_share FROM position_lots "
-                "WHERE market=? AND symbol=? AND qty > 1e-9 ORDER BY acquired_date ASC, id ASC",
-                (m, s),
-            ).fetchall()
-            total_qty = sum(float(r[2]) for r in all_lots)
-            if total_qty + 1e-9 < qty_f:
-                self._safe_rollback(con)
-                return {"ok": False, "error": "insufficient_position", "total_qty": total_qty, "requested_qty": qty_f}
-
-            sellable_lots = [r for r in all_lots if self._lot_is_sellable(m, str(r[1]), td_str)]
-            sellable_qty = sum(float(r[2]) for r in sellable_lots)
-            if sellable_qty + 1e-9 < qty_f:
-                self._safe_rollback(con)
-                return {
-                    "ok": False,
-                    "error": "cn_t_plus_1_violation",
-                    "total_qty": total_qty,
-                    "sellable_qty": sellable_qty,
-                    "frozen_qty": round(total_qty - sellable_qty, 4),
-                    "requested_qty": qty_f,
-                }
-
-            # A-share odd-lot sell rule: non-100 multiples allowed ONLY for full clearance of sellable shares
+            qty_d = _quantity(qty)
+            ref = _decimal(price)
+            if ref <= 0 or ref > _MAX_MONEY:
+                raise ValueError("invalid price")
+            ref = ref.quantize(_SHARE, rounding=ROUND_HALF_UP)
+            if ref <= 0:
+                raise ValueError("zero quote")
             if m == "CN":
-                lot_size = self.cfg["cn_lot_size"]
-                req_i = int(round(qty_f))
-                sellable_i = int(round(sellable_qty))
-                if req_i % lot_size != 0:
-                    if not (self.cfg["allow_cn_odd_lot_full_liquidation"] and req_i == sellable_i):
-                        self._safe_rollback(con)
-                        return {
-                            "ok": False,
-                            "error": "cn_odd_lot_violation",
-                            "requested_qty": qty_f,
-                            "sellable_qty": sellable_qty,
-                        }
+                if qty_d != qty_d.to_integral_value():
+                    return None, {"ok": False, "error": "cn_non_integer_qty"}
+                lot = self.cfg["cn_lot_size"]
+                if side == "BUY" and int(qty_d) % lot:
+                    return None, {"ok": False, "error": f"cn_lot_size_violation:must_be_multiple_of_{lot}"}
+            slip = _decimal(self.cfg["slippage_bps_cn" if m == "CN" else "slippage_bps_us"])
+            multiplier = Decimal(1) + (slip if side == "BUY" else -slip) / Decimal(10000)
+            fill = (ref * multiplier).quantize(_SHARE, rounding=ROUND_HALF_UP)
+            if fill <= 0:
+                raise ValueError("zero execution quote")
+            gross = qty_d * fill
+            if gross > _MAX_MONEY:
+                raise ValueError("order amount exceeds precision limit")
+            fee = _money(gross * _decimal(self.cfg["commission_rate_cn" if m == "CN" else "commission_rate_us"]))
+            duty = _money(gross * _decimal(self.cfg["stamp_duty_sell_cn"] if m == "CN" and side == "SELL" else 0))
+            cost = _money(gross + fee) if side == "BUY" else Decimal(0)
+            proceeds = _money(gross - fee - duty) if side == "SELL" else Decimal(0)
+            if (side == "BUY" and not 0 < cost <= _MAX_MONEY) or (side == "SELL" and not 0 < proceeds <= _MAX_MONEY):
+                raise ValueError("rounded order amount outside supported range")
+        except (ValueError, InvalidOperation, TypeError, OverflowError):
+            return None, {"ok": False, "error": "invalid_price_or_qty"}
+        return {
+            "client_order_id": cid, "trade_date": td, "market": m, "symbol": sym,
+            "side": side, "qty": float(qty_d), "reference_price": float(ref), "fill_price": float(fill),
+            "slippage_bps": float(slip), "commission": float(fee), "stamp_duty": float(duty),
+            "cash_required": float(cost), "proceeds": float(proceeds), "reason": str(reason or ""),
+            "status": "PENDING", "closed_date": None,
+        }, None
 
-            # FIFO consumption across sellable lots
-            remaining = qty_f
-            cost_consumed = 0.0
-            for lot_id, _acq, lot_qty, lot_cost in sellable_lots:
-                if remaining <= 1e-9:
+    def _get_request(self, con: sqlite3.Connection, cid: str) -> dict[str, Any] | None:
+        cur = con.execute("SELECT * FROM paper_order_requests WHERE client_order_id=?", (cid,))
+        row = cur.fetchone()
+        return dict(zip((d[0] for d in cur.description), row)) if row else None
+
+    def _place(self, con: sqlite3.Connection, order: dict[str, Any]):
+        cid, m, sym, side, td = (order[k] for k in ("client_order_id","market","symbol","side","trade_date"))
+        if self._get_request(con,cid) or con.execute("SELECT 1 FROM orders WHERE client_order_id=?", (cid,)).fetchone():
+            return {"ok": False, "error": "duplicate_order", "client_order_id": cid}
+        qty = _decimal(order["qty"])
+        reservations = []
+        if side == "BUY":
+            cash = self._cash_balance(con, m)
+            available = cash - self._frozen_cash(con, m)
+            required = _cash_number(order["cash_required"])
+            if available < required:
+                return {"ok": False, "error": "insufficient_cash", "cash": float(available),
+                        "required": float(required)}
+        else:
+            total, lots = self._sellable_lots(con, m, sym, td)
+            eligible = sum((r[1] for r in lots), Decimal(0))
+            available = sum((r[3] for r in lots), Decimal(0))
+            if total + Decimal("1e-9") < qty:
+                return {"ok": False, "error": "insufficient_position", "total_qty": float(total),
+                        "requested_qty": float(qty)}
+            if eligible < qty:
+                return {"ok": False, "error": "cn_t_plus_1_violation", "total_qty": float(total),
+                        "sellable_qty": float(eligible), "frozen_qty": float(total-eligible),
+                        "requested_qty": float(qty)}
+            if available < qty:
+                return {"ok": False, "error": "insufficient_sellable_position",
+                        "sellable_qty": float(available), "reserved_qty": float(eligible-available),
+                        "requested_qty": float(qty)}
+            if m == "CN" and int(qty) % self.cfg["cn_lot_size"]:
+                if not (self.cfg["allow_cn_odd_lot_full_liquidation"] and qty == available):
+                    return {"ok": False, "error": "cn_odd_lot_violation",
+                            "sellable_qty": float(available), "requested_qty": float(qty)}
+            remaining = qty
+            for lot_id, _qty, _cost, free in lots:
+                take = min(remaining, free)
+                if take:
+                    reservations.append((cid, lot_id, float(take)))
+                    remaining -= take
+                if remaining == 0:
                     break
-                take = min(remaining, float(lot_qty))
-                cost_consumed += take * float(lot_cost)
-                new_lot_qty = float(lot_qty) - take
-                if new_lot_qty <= 1e-9:
+            if remaining:
+                raise RuntimeError("reservation invariant failed")
+        columns = list(order)
+        con.execute(
+            f"INSERT INTO paper_order_requests({','.join(columns)}) VALUES({','.join('?' for _ in columns)})",
+            tuple(order[k] for k in columns),
+        )
+        con.executemany("INSERT INTO paper_order_lot_reservations VALUES(?,?,?)", reservations)
+        return {"ok": True, **order, "price_type": "SIMULATED",
+                "frozen_cash": order["cash_required"], "frozen_qty": order["qty"] if side == "SELL" else 0.0}
+
+    def submit_order(self, client_order_id: str, trade_date: str, market: str, symbol: str,
+                     side: str, qty: float, price: float, reason: str = "") -> dict[str, Any]:
+        """Reserve a full unfilled simulated order. Quote and fees are locked at submission.
+
+        No matching engine or partial fills: explicitly call fill_order for all
+        remaining shares, or cancel_order. Cash and lots remain booked until fill.
+        """
+        return self._execute(client_order_id, trade_date, market, symbol, side, qty, price, reason, immediate=False)
+
+    def _fill(self, con: sqlite3.Connection, order: dict[str, Any], td: str) -> dict[str, Any]:
+        cid, m, sym, side = (order[k] for k in ("client_order_id","market","symbol","side"))
+        qty = _decimal(order["qty"])
+        cash = self._cash_balance(con,m)
+        realized = None
+        if side == "BUY":
+            cost = _cash_number(order["cash_required"])
+            if cash < cost or cash - self._frozen_cash(con,m) < 0:
+                return {"ok": False, "error": "insufficient_cash", "cash": float(cash), "required": float(cost)}
+            new_cash = cash - cost
+            con.execute(
+                """INSERT INTO position_lots(market,symbol,acquired_date,qty,cost_per_share,client_order_id)
+                   VALUES(?,?,?,?,?,?)""", (m,sym,td,float(qty),float(cost/qty),cid)
+            )
+        else:
+            reserved = con.execute(
+                """SELECT r.lot_id, r.qty, l.qty, l.cost_per_share,l.market,l.symbol,l.acquired_date
+                   FROM paper_order_lot_reservations r LEFT JOIN position_lots l ON r.lot_id=l.id
+                   WHERE r.client_order_id=? ORDER BY l.acquired_date,l.id""", (cid,)
+            ).fetchall()
+            if sum((_decimal(r[1]) for r in reserved), Decimal(0)) != qty:
+                raise RuntimeError("missing sell reservation")
+            cost_consumed = Decimal(0)
+            for lot_id, take, lot_qty, lot_cost, market, symbol, acquired in reserved:
+                if market != m or symbol != sym or not self._lot_is_sellable(m,str(acquired),td):
+                    raise RuntimeError("invalid reserved lot")
+                take, remaining = _decimal(take), _decimal(lot_qty)-_decimal(take)
+                if remaining < 0:
+                    raise RuntimeError("reserved position underflow")
+                cost_consumed += take * _decimal(lot_cost)
+                if remaining == 0:
                     con.execute("DELETE FROM position_lots WHERE id=?", (lot_id,))
                 else:
-                    con.execute("UPDATE position_lots SET qty=? WHERE id=?", (new_lot_qty, lot_id))
-                remaining -= take
+                    con.execute("UPDATE position_lots SET qty=? WHERE id=?", (float(remaining),lot_id))
+            proceeds = _cash_number(order["proceeds"])
+            new_cash = _cash_number(cash+proceeds)
+            realized = float(_money(proceeds-cost_consumed))
+        self._sync_aggregate_position(con,m,sym)
+        con.execute("UPDATE accounts SET cash=?,updated_at=? WHERE market=?", (float(new_cash),td,m))
+        con.execute(
+            """INSERT INTO orders(client_order_id,trade_date,market,symbol,side,qty,price,price_type,
+                commission,stamp_duty,reason,realized_pnl,reference_price,slippage_bps)
+               VALUES(?,?,?,?,?,?,?,'SIMULATED',?,?,?,?,?,?)""",
+            (cid,td,m,sym,side,order["qty"],order["fill_price"],order["commission"],order["stamp_duty"],
+             order["reason"],realized,order["reference_price"],order["slippage_bps"])
+        )
+        con.execute("DELETE FROM paper_order_lot_reservations WHERE client_order_id=?", (cid,))
+        con.execute("UPDATE paper_order_requests SET status='FILLED',closed_date=? WHERE client_order_id=?", (td,cid))
+        result = {"ok": True,"client_order_id": cid,"market": m,"symbol": sym,"side": side,
+                  "qty": order["qty"],"price": order["fill_price"],"reference_price": order["reference_price"],
+                  "slippage_bps": order["slippage_bps"],"price_type": "SIMULATED","status": "FILLED",
+                  "commission": order["commission"],"stamp_duty": order["stamp_duty"]}
+        if side == "BUY":
+            result["total_cost"] = order["cash_required"]
+        else:
+            result["proceeds"] = order["proceeds"]
+            result["realized_pnl"] = realized
+        return result
 
-            realized = round(proceeds - cost_consumed, 4)
-            self._sync_aggregate_position(con, m, s)
-            con.execute(
-                "UPDATE accounts SET cash=ROUND(cash+?, 4), updated_at=? WHERE market=?",
-                (proceeds, td_str, m),
-            )
-            con.execute(
-                """INSERT INTO orders(
-                    client_order_id, trade_date, market, symbol, side, qty, price,
-                    price_type, commission, stamp_duty, reason, realized_pnl
-                ) VALUES(?,?,?,?,?,?,?,'SIMULATED',?,?,?,?)""",
-                (cid, td_str, m, s, "SELL", qty_f, price_f, comm, duty, reason, realized),
-            )
-            con.execute("COMMIT")
-            return {
-                "ok": True,
-                "client_order_id": cid,
-                "market": m,
-                "symbol": s,
-                "side": "SELL",
-                "qty": qty_f,
-                "price": price_f,
-                "price_type": "SIMULATED",
-                "commission": comm,
-                "stamp_duty": duty,
-                "realized_pnl": realized,
-            }
+    def _execute(self,cid,td,m,sym,side,qty,price,reason,immediate):
+        order, error = self._prepare_order(cid,td,m,sym,side,qty,price,reason)
+        if error:
+            return error
+        session_error = self._validate_execution_session(order["market"], order["trade_date"])
+        if session_error:
+            return session_error
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            result = self._place(con,order)
+            if result["ok"] and immediate:
+                result = self._fill(con,order,order["trade_date"])
+            con.execute("COMMIT" if result["ok"] else "ROLLBACK")
+            return result
         except Exception:
             self._safe_rollback(con)
             raise
         finally:
             con.close()
+
+    def execute_buy(self, client_order_id: str, trade_date: str, market: str, symbol: str,
+                    qty: float, price: float, reason: str = "") -> dict[str, Any]:
+        """Existing immediate simulated buy API; price is reference quote before slippage."""
+        return self._execute(client_order_id,trade_date,market,symbol,"BUY",qty,price,reason,immediate=True)
+
+    def execute_sell(self, client_order_id: str, trade_date: str, market: str, symbol: str,
+                     qty: float, price: float, reason: str = "") -> dict[str, Any]:
+        """Existing immediate simulated sell API; price is reference quote before slippage."""
+        return self._execute(client_order_id,trade_date,market,symbol,"SELL",qty,price,reason,immediate=True)
+
+    def get_order(self, client_order_id: str) -> dict[str, Any] | None:
+        con = self._connect()
+        try:
+            cid = str(client_order_id or "").strip()
+            order = self._get_request(con,cid)
+            if order:
+                return order
+            # Old R2/R3 executed orders are immutable, lack reference/slippage data.
+            cur = con.execute("SELECT * FROM orders WHERE client_order_id=?", (cid,))
+            row = cur.fetchone()
+            return {**dict(zip((d[0] for d in cur.description),row)), "status":"FILLED"} if row else None
+        finally:
+            con.close()
+
+    def get_pending_orders(self, market: str | None = None) -> list[dict[str, Any]]:
+        con = self._connect()
+        try:
+            cur = con.execute("SELECT * FROM paper_order_requests WHERE status='PENDING'"
+                              + (" AND market=?" if market else "") + " ORDER BY trade_date,client_order_id",
+                              (str(market).upper(),) if market else ())
+            keys = [d[0] for d in cur.description]
+            return [dict(zip(keys,row)) for row in cur]
+        finally:
+            con.close()
+
+    def _close_request(self, client_order_id, trade_date, market, cancel):
+        cid = str(client_order_id or "").strip()
+        if not cid:
+            return {"ok":False,"error":"empty_client_order_id"}
+        con = self._connect()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            order = self._get_request(con,cid)
+            if not order:
+                old = con.execute("SELECT market FROM orders WHERE client_order_id=?", (cid,)).fetchone()
+                self._safe_rollback(con)
+                if old:
+                    if market is not None and str(market).upper() != old[0]:
+                        return {"ok":False,"error":"market_mismatch"}
+                    return {"ok":False,"error":"order_already_filled"}
+                return {"ok":False,"error":"unknown_order"}
+            if market is not None and str(market).upper() != order["market"]:
+                self._safe_rollback(con)
+                return {"ok": False,"error":"market_mismatch"}
+            if order["status"] == "FILLED":
+                self._safe_rollback(con)
+                return {"ok":False,"error":"order_already_filled"}
+            if order["status"] == "CANCELED":
+                self._safe_rollback(con)
+                if cancel:
+                    return {"ok":True,"status":"CANCELED","client_order_id":cid,"already_cancelled":True,
+                            "released_cash":0.0,"released_qty":0.0}
+                return {"ok":False,"error":"order_cancelled"}
+            try:
+                td = _valid_day(order["trade_date"] if trade_date is None else trade_date)
+                if td < order["trade_date"]:
+                    raise ValueError("cannot close earlier than submit")
+            except (ValueError, TypeError):
+                self._safe_rollback(con)
+                return {"ok":False,"error":"invalid_trade_date"}
+            if cancel:
+                con.execute("DELETE FROM paper_order_lot_reservations WHERE client_order_id=?", (cid,))
+                con.execute("UPDATE paper_order_requests SET status='CANCELED',closed_date=? WHERE client_order_id=?", (td,cid))
+                result = {"ok":True,"status":"CANCELED","client_order_id":cid,"already_cancelled":False,
+                          "released_cash":order["cash_required"],"released_qty":order["qty"] if order["side"]=="SELL" else 0.0}
+            else:
+                session_error = self._validate_execution_session(order["market"], td)
+                if session_error:
+                    self._safe_rollback(con)
+                    return session_error
+                result = self._fill(con,order,td)
+            con.execute("COMMIT" if result["ok"] else "ROLLBACK")
+            return result
+        except Exception:
+            self._safe_rollback(con)
+            raise
+        finally:
+            con.close()
+
+    def cancel_order(self, client_order_id: str, trade_date: str | None = None,
+                     market: str | None = None) -> dict[str, Any]:
+        """Cancel pending reservation exactly once; no reversal of executed fills."""
+        return self._close_request(client_order_id,trade_date,market,cancel=True)
+
+    def fill_order(self, client_order_id: str, trade_date: str | None = None,
+                   market: str | None = None) -> dict[str, Any]:
+        """Execute pending order in full at its reserved simulated price/fees."""
+        return self._close_request(client_order_id,trade_date,market,cancel=False)
 
     def snapshot_equity(
         self,
