@@ -180,5 +180,141 @@
         "watchlist_only": true
       }
     }
+  },
+  "patterns": {
+    "red_three_soldiers": {
+      "min_body_pct": 0.005,
+      "strong_min_body_pct": 0.02,
+      "max_upper_shadow_ratio": 0.5,
+      "strong_max_upper_shadow_ratio": 0.25,
+      "max_lower_shadow_ratio": 0.5,
+      "require_higher_open": true,
+      "require_higher_low": true
+    },
+    "bullish_cannon": {
+      "min_first_yang_body_pct": 0.01,
+      "min_second_yang_body_pct": 0.005,
+      "strong_min_yang_body_pct": 0.03,
+      "reject_fake_yang_first_bar": true,
+      "yin_max_body_pullback_ratio": 0.85,
+      "strong_yin_max_body_pullback_ratio": 0.5,
+      "yin_max_low_pullback_ratio": 0.9,
+      "strong_yin_max_low_pullback_ratio": 0.55,
+      "second_yang_min_break_ratio": 1.0,
+      "require_break_prior_resistance": true,
+      "resistance_mode": "max_high_first_two",
+      "strong_second_yang_break_first_high": true,
+      "require_volume_contraction_on_yin": false,
+      "volume_contraction_score": 15,
+      "volume_expansion_third_bar_score": 5,
+      "base_pattern_score": 60,
+      "strong_pattern_bonus_score": 20
+    },
+    "consecutive_cannon": {
+      "min_groups": 2,
+      "max_gap_bars": 2,
+      "allow_overlap": true
+    },
+    "annual_structure_break": {
+      "support_mode": "pattern_first_low",
+      "min_break_pct": 0.03,
+      "require_confirmed_annual_close": true
+    }
+  },
+  "kiss_points": {
+    "skdj": {
+      "n": 9,
+      "m1": 3,
+      "m2": 3,
+      "oversold_max": 35.0
+    },
+    "lwr": {
+      "n": 14,
+      "m1": 3,
+      "m2": 3,
+      "high_zone_min": 65.0
+    },
+    "max_distance": 12.0,
+    "near_distance": 20.0,
+    "require_skdj_golden_cross": true,
+    "require_sk_rising": true,
+    "require_lwr_falling": true,
+    "require_direction_convergence": true,
+    "lookback_cross_bars": 2,
+    "use_strict_inequality": false,
+    "note_pending_confirmation": "CEO已批准基准阈值及LWR第一候选(14,3,3)；须通过历史数据对比、信号差异分析与参数敏感性测试后再正式锁定。",
+    "candidate_lwr_params": [
+      {
+        "n": 14,
+        "m1": 3,
+        "m2": 3,
+        "note": "CEO approved first candidate"
+      },
+      {
+        "n": 9,
+        "m1": 3,
+        "m2": 3,
+        "note": "legacy parity reference (equivalent to SKDJ D-line)"
+      }
+    ]
+  },
+  "annual_observation_pool": {
+    "enabled": true,
+    "auto_expire_enabled": false,
+    "demote_only_on_confirmed_annual_break": true,
+    "default_tier_annual": "SCARCE_ANNUAL",
+    "default_tier_quarterly": "HIGH_QUARTERLY",
+    "states": [
+      "SCARCE_ANNUAL",
+      "HIGH_QUARTERLY",
+      "NORMAL_WATCH",
+      "WAIT_WEEKLY_KISS",
+      "WAIT_DAILY_KISS",
+      "ENTRY_CANDIDATE",
+      "STRUCTURE_BROKEN"
+    ]
+  },
+  "paper_trading": {
+    "enabled": true,
+    "initial_cash_cny": 100000.0,
+    "initial_cash_usd": 100000.0,
+    "commission_rate_cn": 0.0005,
+    "stamp_duty_sell_cn": 0.001,
+    "commission_rate_us": 0.0005,
+    "cn_t_plus_1": true,
+    "cn_lot_size": 100,
+    "us_lot_size": 1,
+    "allow_cn_odd_lot_full_liquidation": true,
+    "simulated_only": true,
+    "slippage_bps_cn": 5.0,
+    "slippage_bps_us": 5.0
+  },
+  "market_calendar": {
+    "CN": {
+      "timezone": "Asia/Shanghai",
+      "close_hour": 15,
+      "close_minute": 0,
+      "exchange_code": "XSHG",
+      "holiday_file": "",
+      "holidays": []
+    },
+    "US": {
+      "timezone": "America/New_York",
+      "close_hour": 16,
+      "close_minute": 0,
+      "early_close_hour": 13,
+      "early_close_minute": 0,
+      "exchange_code": "XNYS",
+      "holiday_file": "",
+      "holidays": []
+    },
+    "HK": {
+      "timezone": "Asia/Hong_Kong",
+      "close_hour": 16,
+      "close_minute": 0,
+      "exchange_code": "XHKG",
+      "holiday_file": "",
+      "holidays": []
+    }
   }
 }
