@@ -1,0 +1,88 @@
+name: R4 Windows engineering acceptance (QA only)
+on:
+  workflow_dispatch:
+  push:
+    branches: ["integration/v3.6-r4-20261230"]
+    paths:
+      - ".github/workflows/r4-windows-qa.yml"
+      - "daxia/diagnostics.py"
+      - "daxia/trading_calendar.py"
+      - "installer/daxia_ai.spec"
+      - "requirements.txt"
+
+permissions:
+  contents: read
+
+jobs:
+  portable-qa:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install application build dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Validate frozen input and original calendar regression
+        run: |
+          python -m pip check
+          python -u tests/test_trading_calendar.py
+          python -u tests/test_calendar_coverage_r4.py
+          python -u tests/test_paper_broker.py
+          python -u tests/test_paper_broker_r4.py
+          python -u tests/test_r4_frozen_diagnostics.py
+      - name: Build QA-only portable Windows executable
+        run: python -m PyInstaller --noconfirm --clean installer/daxia_ai.spec
+      - name: Run actual frozen executable with Python removed from PATH
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist/DaxiaAI.exe").Path
+          $evidence = Join-Path $env:GITHUB_WORKSPACE "r4-windows-evidence"
+          New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+          $privateApp = Join-Path $env:RUNNER_TEMP "r4-frozen-test-appdata"
+          $oldPath = $env:PATH
+          $oldLocalAppData = $env:LOCALAPPDATA
+          $oldPythonHome = $env:PYTHONHOME
+          $oldPythonPath = $env:PYTHONPATH
+          try {
+              $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+              Remove-Item Env:PYTHONHOME,Env:PYTHONPATH -ErrorAction SilentlyContinue
+              $env:LOCALAPPDATA = $privateApp
+              $p = Start-Process -FilePath $exe -ArgumentList "--self-test" -Wait -PassThru
+              $report = Join-Path $privateApp "DaxiaAI/self_test_report.json"
+              if (Test-Path $report) {
+                  Copy-Item $report (Join-Path $evidence "self_test_report.json")
+              }
+              $metadata = @{
+                  commit = $env:GITHUB_SHA
+                  sha256 = (Get-FileHash -Algorithm SHA256 $exe).Hash
+                  bytes = (Get-Item $exe).Length
+                  exit_code = $p.ExitCode
+                  os = [System.Environment]::OSVersion.VersionString
+                  path_restricted = $true
+                  clean_machine_without_python = $false
+                  scope = "QA only, runner has Python installed but subprocess PATH restricted; not production publication"
+              }
+              $metadata | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $evidence "frozen_binary_evidence.json")
+              if ($p.ExitCode -ne 0) { throw "Frozen self-test returned $($p.ExitCode)" }
+              if (!(Test-Path $report)) { throw "Missing frozen self-test evidence" }
+              $parsed = Get-Content $report -Raw | ConvertFrom-Json
+              if (!$parsed.frozen -or !$parsed.ok) { throw "Not a passing frozen executable" }
+              foreach ($name in @("runtime.tzdata","runtime.mini_racer","runtime.trading_calendar")) {
+                  $check = @($parsed.checks | Where-Object {$_.module -eq $name})
+                  if ($check.Count -ne 1 -or !$check[0].ok) { throw "Missing or failing $name" }
+              }
+          } finally {
+              $env:PATH = $oldPath
+              $env:LOCALAPPDATA = $oldLocalAppData
+              $env:PYTHONHOME = $oldPythonHome
+              $env:PYTHONPATH = $oldPythonPath
+          }
+      - name: Preserve QA evidence only (not the binary or release)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DaxiaAI-R4-Windows-QA-evidence
+          path: r4-windows-evidence/
+          if-no-files-found: warn
