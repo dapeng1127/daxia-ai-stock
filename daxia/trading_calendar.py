@@ -11,10 +11,11 @@ Design guarantees:
        - Built-in offline fallback:
            * US (XNYS): exact statutory/NYSE holiday rules + Good Friday (Computus)
              + standard 13:00 ET early-close sessions (July 3, Black Friday, Dec 24).
-           * CN (XSHG): requires either `exchange_calendars`, a configured official
-             holiday JSON file (`market_calendar.CN.holiday_file`), or explicit
-             `holidays` list — NEVER fabricates unverified State Council notices.
-             If none is provided, reports `holiday_coverage_warning` honestly.
+           * CN (XSHG): official SSE/SZSE annual notices (2024–2027) supplement
+             the backend. Explicit custom holidays only exclude named days.
+           * CN/HK: an uncovered weekday raises CalendarCoverageError instead
+             of fabricating a trading session. calendar_status exposes coverage.
+           * US rule fallback lacks extraordinary-closure coverage.
   3. Prevents unfinished / intraday bars from entering CONFIRMED signals.
 """
 from __future__ import annotations
@@ -33,6 +34,65 @@ MARKET_SPECS: dict[str, dict[str, Any]] = {
     "US": {"timezone": "America/New_York", "close": dt_time(16, 0), "early_close": dt_time(13, 0), "exchange_code": "XNYS"},
     "HK": {"timezone": "Asia/Hong_Kong", "close": dt_time(16, 0), "exchange_code": "XHKG"},
 }
+
+
+# Annual exchange closure notices, inclusive calendar-date intervals; weekends
+# remain closed even when designated as make-up workdays by other authorities.
+# 2024: SSE/SZSE 2023-12-26; 2025: SSE/SZSE 2024-12-23.
+# 2026: SSE 2025-12-22, SZSE 2025-12-22.
+# 2027: SSE 2026-12-24, SZSE 2026-12-23 (深证会〔2026〕492号).
+# These establish scheduled SSE/SZSE holidays only; extraordinary notices can
+# be represented by the existing custom-holiday exclusions or backend.
+CN_ANNUAL_NOTICE_SOURCES: dict[int, tuple[str, ...]] = {
+    2024: (
+        "https://www.sse.com.cn/disclosure/announcement/general/c/c_20231226_5733939.shtml",
+        "https://www.szse.cn/disclosure/notice/t20231226_605108.html",
+    ),
+    2025: (
+        "https://www.sse.com.cn/disclosure/announcement/general/c/c_20241223_10767108.shtml",
+        "https://www.szse.cn/disclosure/notice/t20241223_611283.html",
+    ),
+    2026: (
+        "https://big5.sse.com.cn/site/cht/www.sse.com.cn/disclosure/announcement/general/c/c_20251222_10802507.shtml",
+        "https://www.szse.cn/disclosure/notice/t20251222_618087.html",
+    ),
+    2027: (
+        "https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20261224_10842072.shtml",
+        "https://www.szse.cn/disclosure/notice/general/t20261223_624535.html",
+    ),
+}
+_CN_CLOSURE_INTERVALS = {
+    2024: ((1, 1, 1), (2, 9, 17), (4, 4, 6), (5, 1, 5),
+           (6, 10, 10), (9, 15, 17), (10, 1, 7)),
+    2025: ((1, 1, 1), (1, 28, 31), (2, 1, 4), (4, 4, 6),
+           (5, 1, 5), (5, 31, 31), (6, 1, 2), (10, 1, 8)),
+    2026: ((1, 1, 3), (2, 15, 23), (4, 4, 6), (5, 1, 5),
+           (6, 19, 21), (9, 25, 27), (10, 1, 7)),
+    2027: ((1, 1, 3), (2, 5, 13), (4, 3, 5), (5, 1, 5),
+           (6, 9, 9), (9, 15, 15), (10, 1, 7)),
+}
+
+
+class CalendarCoverageError(ValueError):
+    """The requested weekday cannot safely be classified with available data."""
+
+
+def _annual_cn_holiday(day: date) -> bool:
+    return any(month == day.month and first <= day.day <= last
+               for month, first, last in _CN_CLOSURE_INTERVALS.get(day.year, ()))
+
+
+def _backend_bounds(xcal) -> tuple[date, date] | None:
+    """Compare calendar dates, including backends exposing tz-aware sessions."""
+    if xcal is None:
+        return None
+    try:
+        first, last = _to_date(xcal.first_session), _to_date(xcal.last_session)
+        if type(first) is not date or type(last) is not date or first > last:
+            return None
+        return first, last
+    except Exception:
+        return None
 
 
 @lru_cache(maxsize=8)
@@ -185,43 +245,63 @@ def calendar_status(
     market: str,
     cfg: dict[str, Any] | None = None,
     holidays: set[str | date] | None = None,
+    *,
+    as_of: date | datetime | pd.Timestamp | str | None = None,
 ) -> dict[str, Any]:
-    """Inspect active calendar backend and report any CN holiday-coverage gaps."""
+    """Report the coverage of a requested day, defaulting to market-local today."""
     m = str(market).strip().upper()
     if m not in MARKET_SPECS:
         raise ValueError(f"Unsupported market: {market!r}")
     spec = MARKET_SPECS[m]
+    day = _to_date(as_of) if as_of is not None else datetime.now(ZoneInfo(spec["timezone"])).date()
     xcal = _load_exchange_calendar(spec["exchange_code"])
+    bounds = _backend_bounds(xcal)
     cfg_hols = load_holidays_from_config(m, cfg) | _normalize_holiday_set(holidays)
-    if xcal is not None:
-        return {
-            "market": m,
-            "backend": f"exchange_calendars:{spec['exchange_code']}",
-            "official_calendar_loaded": True,
-            "custom_holidays_count": len(cfg_hols),
-            "warning": None,
-        }
-    if m == "US":
-        return {
-            "market": m,
-            "backend": "builtin_nyse_rules",
-            "official_calendar_loaded": True,
-            "custom_holidays_count": len(cfg_hols),
-            "warning": None,
-        }
-    warning = None
-    if not cfg_hols:
-        warning = (
-            f"{m} official holiday calendar not loaded (install `exchange_calendars` "
-            "or provide market_calendar holiday_file/holidays); weekends only are currently excluded."
-        )
-    return {
+    backend_covers = bool(bounds and bounds[0] <= day <= bounds[1])
+    notice_covers = m == "CN" and day.year in _CN_CLOSURE_INTERVALS
+    result = {
         "market": m,
-        "backend": "builtin_weekend_plus_custom_holidays",
-        "official_calendar_loaded": bool(cfg_hols),
+        "as_of": day.isoformat(),
+        "backend_session_start": bounds[0].isoformat() if bounds else None,
+        "backend_session_end": bounds[1].isoformat() if bounds else None,
+        "backend_covers_date": backend_covers,
         "custom_holidays_count": len(cfg_hols),
-        "warning": warning,
+        "official_notice_sources": list(CN_ANNUAL_NOTICE_SOURCES.get(day.year, ())) if notice_covers else [],
+        "coverage_start": None,
+        "coverage_end": None,
+        "warning": None,
     }
+    backend_usable = backend_covers
+    if backend_covers:
+        try:
+            xcal.is_session(pd.Timestamp(day))
+        except Exception:
+            backend_usable = False
+
+    if backend_usable:
+        result.update(
+            backend=f"exchange_calendars:{spec['exchange_code']}",
+            official_calendar_loaded=True,
+            coverage_start=bounds[0].isoformat(), coverage_end=bounds[1].isoformat(),
+        )
+    elif notice_covers:
+        result.update(
+            backend="builtin_cn_annual_notices",
+            official_calendar_loaded=True,
+            coverage_start=date(min(_CN_CLOSURE_INTERVALS), 1, 1).isoformat(),
+            coverage_end=date(max(_CN_CLOSURE_INTERVALS), 12, 31).isoformat(),
+        )
+    elif m == "US":
+        result.update(
+            backend="builtin_nyse_rules", official_calendar_loaded=False,
+            warning="US exchange calendar unavailable for this date; standard NYSE rules only, extraordinary closures not verified.",
+        )
+    else:
+        result.update(
+            backend="builtin_weekend_plus_custom_holidays", official_calendar_loaded=False,
+            warning=f"{m} calendar coverage missing for {day.isoformat()}; uncovered weekdays cannot be classified. Install/update exchange_calendars.",
+        )
+    return result
 
 
 def _to_date(d: date | datetime | pd.Timestamp | str) -> date:
@@ -249,21 +329,30 @@ def is_trading_day(
     if day in extra:
         return False
 
-    xcal = _load_exchange_calendar(MARKET_SPECS[m]["exchange_code"])
-    if xcal is not None:
-        ts = pd.Timestamp(day)
-        try:
-            if ts >= xcal.first_session and ts <= xcal.last_session:
-                return bool(xcal.is_session(ts))
-        except Exception:
-            pass
-
+    # Official published closures override a stale or inconsistent backend.
+    if m == "CN" and _annual_cn_holiday(day):
+        return False
     if day.weekday() >= 5:
         return False
+
+    xcal = _load_exchange_calendar(MARKET_SPECS[m]["exchange_code"])
+    bounds = _backend_bounds(xcal)
+    if bounds and bounds[0] <= day <= bounds[1]:
+        try:
+            return bool(xcal.is_session(pd.Timestamp(day)))
+        except Exception:
+            # Trust the documented annual schedule if available, not weekdays.
+            pass
+
+    if m == "CN" and day.year in _CN_CLOSURE_INTERVALS:
+        return True
     if m == "US":
-        if day in us_nyse_holidays(day.year):
-            return False
-    return True
+        # Preserve the established statutory/rule-based offline fallback.
+        return day not in us_nyse_holidays(day.year)
+    raise CalendarCoverageError(
+        f"{m} trading calendar has no verified weekday coverage for {day.isoformat()}; "
+        "install/update exchange_calendars before confirming trading dates."
+    )
 
 
 def session_close_time(
