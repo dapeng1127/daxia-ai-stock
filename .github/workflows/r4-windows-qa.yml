@@ -7,6 +7,8 @@ on:
       - ".github/workflows/r4-windows-qa.yml"
       - "daxia/diagnostics.py"
       - "daxia/trading_calendar.py"
+      - "daxia/paper_broker.py"
+      - "tests/test_paper_equity_consistency_r4.py"
       - "installer/daxia_ai.spec"
       - "requirements.txt"
 
@@ -33,6 +35,7 @@ jobs:
           python -u tests/test_calendar_coverage_r4.py
           python -u tests/test_paper_broker.py
           python -u tests/test_paper_broker_r4.py
+          python -u tests/test_paper_equity_consistency_r4.py
           python -u tests/test_r4_frozen_diagnostics.py
       - name: Build QA-only portable Windows executable
         run: python -m PyInstaller --noconfirm --clean installer/daxia_ai.spec

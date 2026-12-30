@@ -393,17 +393,21 @@ class PaperBroker:
     def get_positions(self, market: str | None = None) -> dict[tuple[str, str], dict[str, Any]]:
         con = self._connect()
         try:
-            if market:
-                rows = con.execute(
-                    "SELECT market, symbol, qty, avg_cost, opened_date FROM positions WHERE market=? AND qty > 1e-9",
-                    (str(market).upper(),),
-                ).fetchall()
-            else:
-                rows = con.execute(
-                    "SELECT market, symbol, qty, avg_cost, opened_date FROM positions WHERE qty > 1e-9"
-                ).fetchall()
+            return self._positions_in_transaction(con, market)
         finally:
             con.close()
+
+    def _positions_in_transaction(self, con: sqlite3.Connection, market: str | None = None
+                                  ) -> dict[tuple[str, str], dict[str, Any]]:
+        if market:
+            rows = con.execute(
+                "SELECT market, symbol, qty, avg_cost, opened_date FROM positions WHERE market=? AND qty > 1e-9",
+                (str(market).upper(),),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT market, symbol, qty, avg_cost, opened_date FROM positions WHERE qty > 1e-9"
+            ).fetchall()
         return {
             (str(m).upper(), str(s).upper()): {
                 "qty": float(q),
@@ -724,24 +728,31 @@ class PaperBroker:
         latest_prices: dict[str, float],
     ) -> dict[str, float]:
         m = str(market).upper()
-        cash = self.get_cash(m)
-        positions = self.get_positions(m)
-        mv = 0.0
-        cost_basis = 0.0
-        for (_pm, sym), pos in positions.items():
-            px = float(latest_prices.get(sym, pos["avg_cost"]))
-            mv += pos["qty"] * px
-            cost_basis += pos["qty"] * pos["avg_cost"]
-        unrealized = round(mv - cost_basis, 4)
-        total = round(cash + mv, 4)
         con = self._connect()
         try:
+            # Reserve the writer slot before reading so a fill cannot split
+            # the cash/position snapshot or publish a newer ledger first.
+            con.execute("BEGIN IMMEDIATE")
+            cash = float(self._cash_balance(con, m))
+            positions = self._positions_in_transaction(con, m)
+            mv = 0.0
+            cost_basis = 0.0
+            for (_pm, sym), pos in positions.items():
+                px = float(latest_prices.get(sym, pos["avg_cost"]))
+                mv += pos["qty"] * px
+                cost_basis += pos["qty"] * pos["avg_cost"]
+            unrealized = round(mv - cost_basis, 4)
+            total = round(cash + mv, 4)
             con.execute(
                 """INSERT OR REPLACE INTO equity_curve(
                     market, trade_date, cash, market_value, total_equity, unrealized_pnl
                 ) VALUES(?,?,?,?,?,?)""",
                 (m, str(trade_date)[:10], round(cash, 4), round(mv, 4), total, unrealized),
             )
+            con.execute("COMMIT")
+        except Exception:
+            self._safe_rollback(con)
+            raise
         finally:
             con.close()
         return {
@@ -764,10 +775,16 @@ class PaperBroker:
         paths: dict[str, str] = {}
         con = self._connect()
         try:
+            # All five queries must observe one committed ledger snapshot.
+            con.execute("BEGIN")
             for key, (query, fname) in files.items():
                 fp = out / fname
                 pd.read_sql_query(query, con).to_csv(fp, index=False, encoding="utf-8-sig")
                 paths[key] = str(fp)
+            con.execute("COMMIT")
+        except Exception:
+            self._safe_rollback(con)
+            raise
         finally:
             con.close()
         return paths
