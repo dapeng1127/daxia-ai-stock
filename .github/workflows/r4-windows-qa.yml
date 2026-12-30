@@ -6,6 +6,9 @@ on:
     paths:
       - ".github/workflows/r4-windows-qa.yml"
       - "daxia/diagnostics.py"
+      - "daxia/market_fetch.py"
+      - "daxia/desktop.py"
+      - "tests/test_market_rate_limit_resume_r4.py"
       - "daxia/trading_calendar.py"
       - "daxia/paper_broker.py"
       - "tests/test_paper_equity_consistency_r4.py"
@@ -37,6 +40,14 @@ jobs:
           python -u tests/test_paper_broker_r4.py
           python -u tests/test_paper_equity_consistency_r4.py
           python -u tests/test_r4_frozen_diagnostics.py
+      - name: Verify Yahoo throttle and resume contract (synthetic provider)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Path r4-windows-evidence -Force | Out-Null
+          python -u tests/test_market_rate_limit_resume_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/yahoo-throttle-test.log
+          if ($LASTEXITCODE -ne 0) { throw "Yahoo throttle contract failed" }
       - name: Build QA-only portable Windows executable
         run: python -m PyInstaller --noconfirm --clean installer/daxia_ai.spec
       - name: Run actual frozen executable with Python removed from PATH
@@ -84,10 +95,30 @@ jobs:
               $env:PYTHONHOME = $oldPythonHome
               $env:PYTHONPATH = $oldPythonPath
           }
-      - name: Preserve QA evidence only (not the binary or release)
+      - name: Preserve QA evidence (not a release)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: DaxiaAI-R4-Windows-QA-evidence
           path: r4-windows-evidence/
           if-no-files-found: warn
+
+      - name: Collect successful frozen QA candidate and sidecars
+        if: success()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $p = "r4-windows-portable-qa"
+          New-Item -ItemType Directory -Path $p -Force | Out-Null
+          Copy-Item dist/DaxiaAI.exe,config.json,VERSION -Destination $p
+          Copy-Item r4-windows-evidence/frozen_binary_evidence.json,r4-windows-evidence/self_test_report.json -Destination $p
+          (Get-ChildItem $p -File | ForEach-Object { 
+            "$( (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower() )  $($_.Name)"
+          }) | Set-Content -Encoding utf8 (Join-Path $p "SHA256SUMS.txt")
+      - name: Preserve portable QA candidate (not a public release)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DaxiaAI-R4-Windows-Portable-QA-${{ github.sha }}
+          path: r4-windows-portable-qa/
+          if-no-files-found: error

@@ -282,7 +282,12 @@ def main():
                 root.after(0, refresh)
         threading.Thread(target=worker, daemon=True).start()
 
+    market_update_lock = threading.Lock()
+
     def update_market_data(market_code=None):
+        if not market_update_lock.acquire(blocking=False):
+            messagebox.showinfo("行情更新中", "已有行情更新任务，请等待当前批次结束。")
+            return
         def worker():
             try:
                 from daxia.market_fetch import update_existing_symbols, _symbols
@@ -307,7 +312,7 @@ def main():
                     root.after(0, lambda value=text: status_var.set(value))
                 result = update_existing_symbols(
                     str(db), market_filter=market_code, progress_callback=report_progress,
-                    max_symbols=100
+                    max_symbols=100, resume_batch=market_code is not None
                 )
                 def done():
                     refresh()
@@ -323,19 +328,25 @@ def main():
                         f"日线合计 {health['total_daily_bars']} 条；"
                         f"最新日期 {health['latest_date'] or '暂无'}。"
                     )
-                    if result.get("symbols", 0) >= 100:
-                        detail += "\n\n当前为首轮试运行：每个市场最多更新100只股票。"
-                    if not result.get("updated_symbols") and not errors:
+                    if market_code:
+                        detail += "\n\n每批最多100只；下次从本市场未完成位置继续，完成一轮后重新增量更新。"
+                    if not result.get("updated_symbols") and not errors and not result.get("paused"):
                         detail += "\n\n注意：本次没有新增或修正任何行情记录，请检查股票名单、数据源连通性和返回数据。"
                     if errors:
                         detail += "\n\n部分异常（最多显示前10项）：\n" + "\n".join(errors[:10])
-                    messagebox.showinfo("市场行情更新完成", detail)
+                    title = "市场行情更新暂停" if result.get("paused") else "市场行情更新完成"
+                    messagebox.showinfo(title, detail)
                 root.after(0, done)
             except Exception as exc:
                 root.after(0, lambda msg=str(exc): messagebox.showerror("行情更新失败", msg))
             finally:
+                market_update_lock.release()
                 root.after(0, refresh)
-        threading.Thread(target=worker, daemon=True).start()
+        try:
+            threading.Thread(target=worker, daemon=True).start()
+        except Exception:
+            market_update_lock.release()
+            raise
 
     def import_csv():
         path = filedialog.askopenfilename(

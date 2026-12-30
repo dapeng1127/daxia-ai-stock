@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Callable
 import tempfile
 import time
+import math
+import re
 
 import pandas as pd
 
@@ -27,6 +29,53 @@ def _cn_em_record_failure(error):
         "rate limit", "too many requests", "429", "限流", "请求过于频繁",
     )):
         _cn_eastmoney_blocked_until = max(_cn_eastmoney_blocked_until, time.monotonic() + 45 * 60)
+
+
+# Yahoo's US/HK history routes share one provider cooldown. Store it in
+# the existing local market DB so clicking again or restarting is not a bypass.
+# 45 minutes is our conservative minimum, not a vendor guarantee.
+_YAHOO_COOLDOWN_SECONDS = 45 * 60
+
+
+def _is_yahoo_rate_limit(error):
+    message = str(error).lower()
+    return (type(error).__name__ == "YFRateLimitError"
+            or any(token in message for token in (
+                "rate limit", "rate-limit", "too many requests", "请求过于频繁", "限流"))
+            or re.search(r"(?<![0-9])429(?![0-9])", message) is not None)
+
+
+def _market_update_state(db_path, key, value=None):
+    """A separate additive checkpoint table; never rewrites price or identity rows."""
+    con = connect(db_path)
+    try:
+        con.execute("CREATE TABLE IF NOT EXISTS market_update_state "
+                    "(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        if value is None:
+            row = con.execute("SELECT value FROM market_update_state WHERE key=?", (key,)).fetchone()
+            con.commit()
+            return row[0] if row else None
+        con.execute("INSERT INTO market_update_state(key,value) VALUES(?,?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value)))
+        con.commit()
+    finally:
+        con.close()
+
+
+def _yahoo_cooldown_remaining(db_path):
+    value = _market_update_state(db_path, "yahoo_cooldown_until")
+    try:
+        return max(0, math.ceil(float(value) - time.time())) if value else 0
+    except (ValueError, OverflowError):
+        # Repair invalid checkpoint conservatively; do not leave a permanent
+        # pause or treat corrupted state as permission to send new requests.
+        _record_yahoo_limit(db_path)
+        return _YAHOO_COOLDOWN_SECONDS
+
+
+def _record_yahoo_limit(db_path):
+    _market_update_state(db_path, "yahoo_cooldown_until",
+                         time.time() + _YAHOO_COOLDOWN_SECONDS)
 
 
 def _symbols(db_path: str) -> list[tuple[str, str, str | None]]:
@@ -221,7 +270,7 @@ def _fetch_cn(symbol: str, start: str) -> pd.DataFrame:
     })
 
 
-def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds: float = 2.0, market_filter: str | None = None, progress_callback: Callable[[dict], None] | None = None, max_symbols: int | None = None, symbol_offset: int = 0) -> dict:
+def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds: float = 2.0, market_filter: str | None = None, progress_callback: Callable[[dict], None] | None = None, max_symbols: int | None = None, symbol_offset: int = 0, resume_batch: bool = False) -> dict:
     """
     Incrementally update symbols already present in symbol_master.
     It intentionally does not claim to discover the complete global listed universe.
@@ -232,19 +281,43 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
         if market_filter not in {"CN", "US", "HK"}:
             raise ValueError("市场筛选仅支持 CN/US/HK")
         symbols = [item for item in symbols if item[0] == market_filter]
-    symbols = symbols[max(0, int(symbol_offset)):]
+    if resume_batch:
+        if not market_filter or symbol_offset or max_symbols is None or max_symbols <= 0:
+            raise ValueError("分批续传需指定市场与正数批量，且不能同时指定偏移量")
+        cursor_key = "cursor:" + market_filter
+        cursor = _market_update_state(db_path, cursor_key)
+        if cursor is not None:
+            # Stable symbol keys, not numeric positions; a refreshed directory
+            # cannot shift the checkpoint. At end, the next batch starts a new cycle.
+            tail = [item for item in symbols if item[1] > cursor]
+            if tail:
+                symbols = tail
+    else:
+        cursor_key = None
+        symbols = symbols[max(0, int(symbol_offset)):]
     if max_symbols is not None:
         symbols = symbols[:max(0, int(max_symbols))]
     if not symbols:
         return {
             "symbols": 0, "updated_symbols": 0, "rows_inserted": 0,
-            "rows_replaced": 0, "errors": [],
+            "rows_replaced": 0, "errors": [], "attempted_symbols": 0,
+            "deferred_symbols": 0, "failed_symbols": 0, "retried_symbols": 0,
+            "paused": False, "cooldown_seconds": 0,
             "message": (f"{market_filter}市场股票名单为空。请先点击对应市场的“发现股票”建立名单，再更新行情。" if market_filter else "股票名单为空。请先点击对应市场的“发现股票”建立名单，再更新行情。"),
         }
 
     totals = {"symbols": len(symbols), "updated_symbols": 0, "rows_inserted": 0,
-              "rows_replaced": 0, "retried_symbols": 0, "errors": []}
+              "rows_replaced": 0, "retried_symbols": 0, "errors": [],
+              "attempted_symbols": 0, "deferred_symbols": 0,
+              "paused": False, "cooldown_seconds": 0}
     for index, (market, symbol, _currency) in enumerate(symbols, start=1):
+        if market in {"US", "HK"}:
+            remaining = _yahoo_cooldown_remaining(db_path)
+            if remaining:
+                totals.update(paused=True, cooldown_seconds=remaining)
+                break
+        totals["attempted_symbols"] += 1
+        limit_hit = False
         try:
             last = _last_date(db_path, market, symbol)
             start = _history_start(last, lookback_days=lookback_days)
@@ -262,6 +335,13 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
                     break
                 except Exception as exc:
                     last_error = exc
+                    if market in {"US", "HK"} and _is_yahoo_rate_limit(exc):
+                        # Stop the entire batch on an explicit provider throttle;
+                        # the current symbol is intentionally NOT checkpointed.
+                        limit_hit = True
+                        _record_yahoo_limit(db_path)
+                        totals.update(paused=True, cooldown_seconds=_YAHOO_COOLDOWN_SECONDS)
+                        break
                     if attempt < 2:
                         totals["retried_symbols"] += 1
                         # Back off more aggressively when a provider rate-limits or resets
@@ -276,37 +356,42 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
                 raise last_error
             if frame.empty:
                 totals["errors"].append(f"{market}:{symbol} 未返回行情")
-                continue
-            with tempfile.NamedTemporaryFile("w", suffix=".csv", encoding="utf-8-sig",
-                                             newline="", delete=False) as tmp:
-                temp_path = Path(tmp.name)
-            try:
-                frame.to_csv(temp_path, index=False, encoding="utf-8-sig")
-                stats, rejected = import_csv(temp_path, db_path)
-            finally:
-                temp_path.unlink(missing_ok=True)
-            totals["rows_inserted"] += stats["inserted"]
-            totals["rows_replaced"] += stats["replaced"]
-            if stats["inserted"] or stats["replaced"]:
-                totals["updated_symbols"] += 1
-            if stats["rejected"]:
-                reasons = rejected["reject_reason"].value_counts().to_dict() if "reject_reason" in rejected else {}
-                # Report only dates and relative discrepancies, not quote data.
-                sample = []
-                for _, row in rejected.head(5).iterrows():
-                    detail = {"date": str(row.get("date")), "reason": str(row.get("reject_reason"))}
-                    if detail["reason"] == "最高价低于其他价格":
-                        upper = max(row["open"], row["low"], row["close"])
-                        detail["relative_gap"] = float((upper - row["high"]) / upper)
-                    elif detail["reason"] == "最低价高于其他价格":
-                        lower = min(row["open"], row["high"], row["close"])
-                        detail["relative_gap"] = float((row["low"] - lower) / lower)
-                    sample.append(detail)
-                totals["errors"].append(
-                    f"{market}:{symbol} 有 {stats['rejected']} 行未通过校验; 原因: {reasons}; 诊断: {sample}"
-                )
+            else:
+                with tempfile.NamedTemporaryFile("w", suffix=".csv", encoding="utf-8-sig",
+                                                 newline="", delete=False) as tmp:
+                    temp_path = Path(tmp.name)
+                try:
+                    frame.to_csv(temp_path, index=False, encoding="utf-8-sig")
+                    stats, rejected = import_csv(temp_path, db_path)
+                finally:
+                    temp_path.unlink(missing_ok=True)
+                totals["rows_inserted"] += stats["inserted"]
+                totals["rows_replaced"] += stats["replaced"]
+                if stats["inserted"] or stats["replaced"]:
+                    totals["updated_symbols"] += 1
+                if stats["rejected"]:
+                    reasons = rejected["reject_reason"].value_counts().to_dict() if "reject_reason" in rejected else {}
+                    # Report only dates and relative discrepancies, not quote data.
+                    sample = []
+                    for _, row in rejected.head(5).iterrows():
+                        detail = {"date": str(row.get("date")), "reason": str(row.get("reject_reason"))}
+                        if detail["reason"] == "最高价低于其他价格":
+                            upper = max(row["open"], row["low"], row["close"])
+                            detail["relative_gap"] = float((upper - row["high"]) / upper)
+                        elif detail["reason"] == "最低价高于其他价格":
+                            lower = min(row["open"], row["high"], row["close"])
+                            detail["relative_gap"] = float((row["low"] - lower) / lower)
+                        sample.append(detail)
+                    totals["errors"].append(
+                        f"{market}:{symbol} 有 {stats['rejected']} 行未通过校验; 原因: {reasons}; 诊断: {sample}"
+                    )
         except Exception as exc:
             totals["errors"].append(f"{market}:{symbol}：{type(exc).__name__}: {exc}")
+        if cursor_key and not limit_hit:
+            # Each committed or ordinary failed symbol advances a cycle; ordinary
+            # failures are revisited on the next full cycle. A throttled symbol
+            # remains the first candidate after the persisted pause.
+            _market_update_state(db_path, cursor_key, symbol)
         if progress_callback:
             try:
                 progress_callback({
@@ -321,14 +406,22 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
                 })
             except Exception:
                 pass
+        if limit_hit:
+            break
         time.sleep(pause_seconds)
 
+    totals["deferred_symbols"] = totals["symbols"] - totals["attempted_symbols"]
     totals["failed_symbols"] = len(totals["errors"])
     totals["message"] = (
-        f"检查 {totals['symbols']} 只股票；更新 {totals['updated_symbols']} 只；"
+        f"本批计划 {totals['symbols']} 只；实际检查 {totals['attempted_symbols']} 只；"
+        f"未检查 {totals['deferred_symbols']} 只；更新 {totals['updated_symbols']} 只；"
         f"新增 {totals['rows_inserted']} 条；覆盖修正 {totals['rows_replaced']} 条；"
         f"重试 {totals['retried_symbols']} 次；异常 {len(totals['errors'])} 项。"
     )
+    if totals["paused"]:
+        minutes = max(1, math.ceil(totals["cooldown_seconds"] / 60))
+        totals["message"] += (f"\nYahoo Finance 限流：本批已暂停，至少 {minutes} 分钟后再试；"
+                              "未检查股票不计为失败，已写入行情保留。恢复时继续尚未检查的批次。")
     return totals
 
 
