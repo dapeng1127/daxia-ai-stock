@@ -9,6 +9,7 @@ on:
       - "daxia/market_fetch.py"
       - "daxia/desktop.py"
       - "tests/test_market_rate_limit_resume_r4.py"
+      - "tests/test_market_batch_size_r4.py"
       - "daxia/trading_calendar.py"
       - "daxia/paper_broker.py"
       - "tests/test_paper_equity_consistency_r4.py"
@@ -48,6 +49,8 @@ jobs:
           New-Item -ItemType Directory -Path r4-windows-evidence -Force | Out-Null
           python -u tests/test_market_rate_limit_resume_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/yahoo-throttle-test.log
           if ($LASTEXITCODE -ne 0) { throw "Yahoo throttle contract failed" }
+          python -u tests/test_market_batch_size_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/market-batch-size-test.log
+          if ($LASTEXITCODE -ne 0) { throw "Expanded batch contract failed" }
       - name: Build QA-only portable Windows executable
         run: python -m PyInstaller --noconfirm --clean installer/daxia_ai.spec
       - name: Run actual frozen executable with Python removed from PATH

@@ -37,7 +37,7 @@ def _cn_em_record_failure(error):
 _YAHOO_COOLDOWN_SECONDS = 45 * 60
 
 
-def _is_yahoo_rate_limit(error):
+def _is_explicit_rate_limit(error):
     message = str(error).lower()
     return (type(error).__name__ == "YFRateLimitError"
             or any(token in message for token in (
@@ -62,20 +62,34 @@ def _market_update_state(db_path, key, value=None):
         con.close()
 
 
-def _yahoo_cooldown_remaining(db_path):
-    value = _market_update_state(db_path, "yahoo_cooldown_until")
+# Separate persisted cooldown for an unsuccessful A-share provider route:
+# do not penalize a healthy Sina fallback after Eastmoney rejects a request.
+# Apply only when the entire _fetch_cn fails with explicit throttling.
+def _provider_state_key(market):
+    return "cn_cooldown_until" if market == "CN" else "yahoo_cooldown_until"
+
+
+def _record_provider_limit(db_path, market):
+    _market_update_state(db_path, _provider_state_key(market),
+                         time.time() + _YAHOO_COOLDOWN_SECONDS)
+
+
+def _provider_cooldown_remaining(db_path, market):
+    value = _market_update_state(db_path, _provider_state_key(market))
     try:
         return max(0, math.ceil(float(value) - time.time())) if value else 0
     except (ValueError, OverflowError):
-        # Repair invalid checkpoint conservatively; do not leave a permanent
-        # pause or treat corrupted state as permission to send new requests.
-        _record_yahoo_limit(db_path)
+        # Invalid checkpoint fails closed for a finite renewed cooldown.
+        _record_provider_limit(db_path, market)
         return _YAHOO_COOLDOWN_SECONDS
 
 
+def _yahoo_cooldown_remaining(db_path):
+    return _provider_cooldown_remaining(db_path, "US")
+
+
 def _record_yahoo_limit(db_path):
-    _market_update_state(db_path, "yahoo_cooldown_until",
-                         time.time() + _YAHOO_COOLDOWN_SECONDS)
+    _record_provider_limit(db_path, "US")
 
 
 def _symbols(db_path: str) -> list[tuple[str, str, str | None]]:
@@ -309,12 +323,12 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
     totals = {"symbols": len(symbols), "updated_symbols": 0, "rows_inserted": 0,
               "rows_replaced": 0, "retried_symbols": 0, "errors": [],
               "attempted_symbols": 0, "deferred_symbols": 0,
-              "paused": False, "cooldown_seconds": 0}
+              "paused": False, "cooldown_seconds": 0, "paused_market": None}
     for index, (market, symbol, _currency) in enumerate(symbols, start=1):
-        if market in {"US", "HK"}:
-            remaining = _yahoo_cooldown_remaining(db_path)
+        if market in {"CN", "US", "HK"}:
+            remaining = _provider_cooldown_remaining(db_path, market)
             if remaining:
-                totals.update(paused=True, cooldown_seconds=remaining)
+                totals.update(paused=True, cooldown_seconds=remaining, paused_market=market)
                 break
         totals["attempted_symbols"] += 1
         limit_hit = False
@@ -335,12 +349,13 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
                     break
                 except Exception as exc:
                     last_error = exc
-                    if market in {"US", "HK"} and _is_yahoo_rate_limit(exc):
-                        # Stop the entire batch on an explicit provider throttle;
-                        # the current symbol is intentionally NOT checkpointed.
+                    if market in {"CN", "US", "HK"} and _is_explicit_rate_limit(exc):
+                        # The fetch route failed with explicit throttling. Preserve
+                        # the current symbol and stop instead of hammering the provider.
                         limit_hit = True
-                        _record_yahoo_limit(db_path)
-                        totals.update(paused=True, cooldown_seconds=_YAHOO_COOLDOWN_SECONDS)
+                        _record_provider_limit(db_path, market)
+                        totals.update(paused=True, cooldown_seconds=_YAHOO_COOLDOWN_SECONDS,
+                                      paused_market=market)
                         break
                     if attempt < 2:
                         totals["retried_symbols"] += 1
@@ -420,7 +435,8 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
     )
     if totals["paused"]:
         minutes = max(1, math.ceil(totals["cooldown_seconds"] / 60))
-        totals["message"] += (f"\nYahoo Finance 限流：本批已暂停，至少 {minutes} 分钟后再试；"
+        provider = "A股行情供应商" if totals["paused_market"] == "CN" else "Yahoo Finance"
+        totals["message"] += (f"\n{provider} 限流：本批已暂停，至少 {minutes} 分钟后再试；"
                               "未检查股票不计为失败，已写入行情保留。恢复时继续尚未检查的批次。")
     return totals
 

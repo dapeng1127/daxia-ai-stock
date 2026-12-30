@@ -76,6 +76,25 @@ def main():
     market_pages = {}
     market_trees = {}
     market_names = {"CN": "A股", "US": "美股"}
+    # Batch count limits total work, not request frequency. The provider's
+    # established serial pacing and checkpoint behavior are unchanged.
+    batch_limits = {"CN": (100, 1000, 300), "US": (25, 100, 100)}
+    batch_counts = {}
+    batch_labels = {}
+    for m, (low, high, default) in batch_limits.items():
+        selected = default
+        try:
+            if db.exists():
+                from daxia.market_fetch import _market_update_state
+                saved = _market_update_state(str(db), "batch-size:" + m)
+                value = int(saved) if saved is not None else default
+                if low <= value <= high:
+                    selected = value
+        except Exception:
+            # Preferences never prevent startup of the observation workspace.
+            pass
+        batch_counts[m] = selected
+        batch_labels[m] = tk.StringVar(value=f"每批上限 {selected} 只")
 
     overview_page = ttk.Frame(notebook, padding=16)
     notebook.add(overview_page, text="双市场总览")
@@ -104,6 +123,8 @@ def main():
         page_status = tk.StringVar(value=f"{market_label}观察池")
         ttk.Label(page_bar, textvariable=page_status).pack(side="left")
         ttk.Button(page_bar, text=f"更新{market_label}行情", command=lambda m=market_code: update_market_data(m)).pack(side="right", padx=4)
+        ttk.Button(page_bar, text=f"{market_label}批量设置", command=lambda m=market_code: set_market_batch_size(m)).pack(side="right", padx=4)
+        ttk.Label(page_bar, textvariable=batch_labels[market_code]).pack(side="right", padx=4)
         ttk.Button(page_bar, text=f"发现{market_label}股票", command=lambda m=market_code: discover_market(m)).pack(side="right", padx=4)
         # Fundamentals collection is intentionally hidden in the technical-only beta.
         ttk.Button(page_bar, text=f"扫描{market_label}", command=lambda m=market_code: do_scan(m)).pack(side="right", padx=4)
@@ -284,10 +305,36 @@ def main():
 
     market_update_lock = threading.Lock()
 
+    def set_market_batch_size(market_code):
+        if market_update_lock.locked():
+            messagebox.showinfo("行情更新中", "当前批次正在运行，请完成后再修改批量设置。")
+            return
+        low, high, default = batch_limits[market_code]
+        prompt = (f"每批更新数量（{low}–{high}只）\n"
+                  "数量越大耗时越长；保持原供应商请求间隔，下一次从未完成位置继续。")
+        if market_code == "US":
+            prompt += "\n美股真实限流恢复尚待确认，暂保持小批量上限。"
+        selected = simpledialog.askinteger("行情批量设置", prompt, initialvalue=batch_counts[market_code],
+                                           minvalue=low, maxvalue=high, parent=root)
+        if selected is None:
+            return
+        if not isinstance(selected, int) or isinstance(selected, bool) or not low <= selected <= high:
+            messagebox.showerror("批量设置无效", f"请输入 {low}–{high} 之间的整数。")
+            return
+        batch_counts[market_code] = selected
+        batch_labels[market_code].set(f"每批上限 {selected} 只")
+        try:
+            from daxia.market_fetch import _market_update_state
+            _market_update_state(str(db), "batch-size:" + market_code, selected)
+        except Exception:
+            messagebox.showinfo("批量设置", "本次会话已修改；偏好未写入，重启后可能恢复默认。")
+
     def update_market_data(market_code=None):
         if not market_update_lock.acquire(blocking=False):
             messagebox.showinfo("行情更新中", "已有行情更新任务，请等待当前批次结束。")
             return
+        # Read selection on the UI thread before starting an independent worker.
+        batch_size = batch_counts.get(market_code, 100)
         def worker():
             try:
                 from daxia.market_fetch import update_existing_symbols, _symbols
@@ -312,7 +359,7 @@ def main():
                     root.after(0, lambda value=text: status_var.set(value))
                 result = update_existing_symbols(
                     str(db), market_filter=market_code, progress_callback=report_progress,
-                    max_symbols=100, resume_batch=market_code is not None
+                    max_symbols=batch_size, resume_batch=market_code is not None
                 )
                 def done():
                     refresh()
@@ -329,7 +376,7 @@ def main():
                         f"最新日期 {health['latest_date'] or '暂无'}。"
                     )
                     if market_code:
-                        detail += "\n\n每批最多100只；下次从本市场未完成位置继续，完成一轮后重新增量更新。"
+                        detail += f"\n\n本批设置上限 {batch_size} 只；下次从本市场未完成位置继续，完成一轮后重新增量更新。"
                     if not result.get("updated_symbols") and not errors and not result.get("paused"):
                         detail += "\n\n注意：本次没有新增或修正任何行情记录，请检查股票名单、数据源连通性和返回数据。"
                     if errors:
