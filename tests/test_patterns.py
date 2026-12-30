@@ -36,7 +36,9 @@ def test_bullish_cannon_resistance_modes_and_strength():
         {"date": "2023-09-30", "open": 10.5, "high": 11.3, "low": 10.4, "close": 11.2, "volume": 1300, "is_confirmed": True},
     ])
     # Under max_close_first_two: close_res = max(10.8, 10.6) = 10.8; high_res = max(11.1, 11.5) = 11.5
-    res_close = detect_bullish_cannon(bars, CFG)
+    cfg_close = copy.deepcopy(CFG)
+    cfg_close["patterns"]["bullish_cannon"]["resistance_mode"] = "max_close_first_two"
+    res_close = detect_bullish_cannon(bars, cfg_close)
     assert len(res_close) == 1
     assert res_close[0]["close_resistance"] == 10.8
     assert res_close[0]["high_resistance"] == 11.5
@@ -52,7 +54,7 @@ def test_bullish_cannon_resistance_modes_and_strength():
     bars_strong = bars.copy()
     bars_strong.loc[2, "high"] = 11.7
     bars_strong.loc[2, "close"] = 11.6
-    res_strong = detect_bullish_cannon(bars_strong, CFG)
+    res_strong = detect_bullish_cannon(bars_strong, cfg_close)
     assert len(res_strong) == 1 and res_strong[0]["strength"] == "STRONG"
     assert res_strong[0]["breaks_high_resistance"] is True
     assert len(detect_bullish_cannon(bars_strong, cfg_high)) == 1

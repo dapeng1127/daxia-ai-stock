@@ -42,7 +42,16 @@ def test_formula_parity_exact_with_scanner():
     weekly_confirmed = weekly[weekly["is_confirmed"]].copy().reset_index(drop=True)
 
     sc = add_weekly_indicators(weekly_confirmed, CFG)
-    kp = compute_kiss_points(weekly_confirmed, CFG)
+
+    # Formula parity is only meaningful when both implementations receive
+    # identical indicator parameters. R4 intentionally keeps legacy
+    # technical.lwr=(9,3,3) separate from kiss_points.lwr=(14,3,3).
+    parity_formula_cfg = copy.deepcopy(CFG)
+    parity_formula_cfg["kiss_points"]["skdj"] = copy.deepcopy(CFG["technical"]["skdj"])
+    parity_formula_cfg["kiss_points"]["lwr"] = copy.deepcopy(CFG["technical"]["lwr"])
+    parity_formula_cfg["kiss_points"]["skdj"]["oversold_max"] = CFG["technical"]["skdj"]["oversold"]
+    parity_formula_cfg["kiss_points"]["lwr"]["high_zone_min"] = CFG["technical"]["lwr"]["high_zone"]
+    kp = compute_kiss_points(weekly_confirmed, parity_formula_cfg)
 
     pairs = [
         ("sk", "kp_sk"),
