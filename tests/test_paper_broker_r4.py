@@ -1,5 +1,6 @@
 """R4 independent offline checks for simulated order lifecycle and slippage."""
 import json
+from contextlib import closing
 import sqlite3
 import sys
 import tempfile
@@ -39,7 +40,7 @@ def test_slippage_cn_us_direction_cost_and_fifo():
         assert s["proceeds"]==51.4243 and s["realized_pnl"]==.3988
         assert b.get_cash("US")==100000.3988 and not b.get_positions()
         assert b.get_cash("CN")==100087.3557
-        with sqlite3.connect(b.db_path) as con:
+        with closing(sqlite3.connect(b.db_path)) as con, con:
             assert con.execute("SELECT price,reference_price,slippage_bps,price_type FROM orders WHERE client_order_id='CNbuy'").fetchone()==(10.05,10,50,"SIMULATED")
     print("PASS: test_slippage_cn_us_direction_cost_and_fifo")
 
@@ -102,7 +103,7 @@ def test_sell_reservations_lot_fifo_rollback_and_isolation():
         prev_cash=b.get_cash("CN")
         b=PaperBroker(db,CFG)
         assert b.get_reserved_qty("CN","600000")==100
-        with sqlite3.connect(db) as con:
+        with closing(sqlite3.connect(db)) as con, con:
             con.execute("CREATE TRIGGER fail_fill BEFORE INSERT ON orders BEGIN SELECT RAISE(ABORT,'disk_fault'); END")
         try:
             b.fill_order("reserve","2026-06-17")
@@ -113,10 +114,10 @@ def test_sell_reservations_lot_fifo_rollback_and_isolation():
         assert b.get_cash("CN")==prev_cash and b.get_reserved_qty("CN","600000")==100
         assert b.get_order("reserve")["status"]=="PENDING"
         assert [l["qty"] for l in b.get_lots("CN","600000")]==[100,100]
-        with sqlite3.connect(db) as con:
+        with closing(sqlite3.connect(db)) as con, con:
             con.execute("DROP TRIGGER fail_fill")
         # Failing the status update must restore the lot reservation deleted earlier.
-        with sqlite3.connect(db) as con:
+        with closing(sqlite3.connect(db)) as con, con:
             con.execute("""CREATE TRIGGER fail_cancel BEFORE UPDATE ON paper_order_requests
                 WHEN NEW.status='CANCELED' BEGIN SELECT RAISE(ABORT,'cancel_fault'); END""")
         try:
@@ -127,7 +128,7 @@ def test_sell_reservations_lot_fifo_rollback_and_isolation():
             raise AssertionError("cancel fault injection did not raise")
         assert b.get_order("reserve")["status"]=="PENDING" and b.get_reserved_qty("CN","600000")==100
         assert b.get_cash("CN")==prev_cash
-        with sqlite3.connect(db) as con:
+        with closing(sqlite3.connect(db)) as con, con:
             con.execute("DROP TRIGGER fail_cancel")
         assert b.cancel_order("reserve","2026-06-17")["released_qty"]==100
         assert b.get_sellable_qty("CN","600000","2026-06-17")==200 and b.get_reserved_qty("CN","600000")==0
@@ -191,7 +192,7 @@ def test_concurrency_and_precision_invalid_config():
 def test_old_fills_migration_no_repricing():
     with tempfile.TemporaryDirectory() as tmp:
         db=Path(tmp)/"paper.db"
-        with sqlite3.connect(db) as con:
+        with closing(sqlite3.connect(db)) as con, con:
             con.execute("""CREATE TABLE orders (id INTEGER PRIMARY KEY AUTOINCREMENT,
                   client_order_id TEXT UNIQUE NOT NULL, trade_date TEXT NOT NULL, market TEXT NOT NULL,
                   symbol TEXT NOT NULL, side TEXT NOT NULL,qty REAL NOT NULL,price REAL NOT NULL,

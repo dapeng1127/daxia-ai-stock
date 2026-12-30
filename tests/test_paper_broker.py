@@ -1,3 +1,4 @@
+from contextlib import closing
 import json, sqlite3, sys, tempfile
 from pathlib import Path
 
@@ -62,7 +63,7 @@ def test_isolation_t1_lots_oddlots_idempotency_and_rollback():
         assert broker.get_sellable_qty("CN", "000002", "2026-10-08") == 100.0
 
         # 4. A-share odd-lot liquidation via legacy position migration (150 bonus-adjusted shares)
-        with sqlite3.connect(db) as con:
+        with closing(sqlite3.connect(db)) as con, con:
             con.execute(
                 "INSERT INTO positions(market,symbol,qty,avg_cost,opened_date) VALUES('CN','300750',150,20.0,'2026-01-02')"
             )
@@ -87,7 +88,7 @@ def test_isolation_t1_lots_oddlots_idempotency_and_rollback():
         # 6. SQLite transaction rollback test (fault injected during order INSERT)
         cash_before = broker_mig.get_cash("US")
         lots_before = len(broker_mig.get_lots("US"))
-        with sqlite3.connect(db) as con:
+        with closing(sqlite3.connect(db)) as con, con:
             con.execute("CREATE TRIGGER fail_orders BEFORE INSERT ON orders BEGIN SELECT RAISE(ABORT, 'simulated_disk_fault'); END")
             con.commit()
         try:

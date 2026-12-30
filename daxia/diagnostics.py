@@ -34,8 +34,8 @@ def _tzdata_probe():
 
 def _mini_racer_probe():
     """An import alone does not prove the V8 native binary can be loaded."""
-    from py_mini_racer import py_mini_racer
-    ctx = py_mini_racer.MiniRacer()
+    from py_mini_racer import MiniRacer
+    ctx = MiniRacer()
     try:
         result = ctx.eval("1+1")
         if result != 2:
