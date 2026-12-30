@@ -3,6 +3,7 @@ import sqlite3, json
 from pathlib import Path
 from typing import Any
 import pandas as pd
+from daxia.symbol_identity import valid_cn_code, valid_asof
 
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS stock_tracking(
@@ -66,12 +67,19 @@ def classify(row,cfg):
     return "REJECT"
 
 def update_pool(candidates,path,cfg):
-    c=connect(path); changes=[]
+    changes=[]
     if candidates is None or candidates.empty:
-        c.close(); return pd.DataFrame()
+        return pd.DataFrame()
+    # Validate before creating or changing the pool; never treat Series.asof as a value.
+    for _, r in candidates.iterrows():
+        if valid_asof(r.get("asof")) is None:
+            raise ValueError("观察池候选缺少有效asof日期")
+        if str(r["market"]).upper() == "CN" and not valid_cn_code(str(r["symbol"])):
+            raise ValueError("观察池A股候选代码非6位，拒绝写入")
+    c=connect(path)
     for _,r in candidates.iterrows():
         market=str(r.market).upper(); symbol=str(r.symbol).upper()
-        date=str(r.asof); status=classify(r,cfg); score=int(r.get("score",0))
+        date=valid_asof(r["asof"]); status=classify(r,cfg); score=int(r.get("score",0))
         old=c.execute(
             "SELECT current_status, locked_by_annual_pattern, tier, score "
             "FROM stock_tracking WHERE market=? AND symbol=?",
@@ -150,11 +158,51 @@ def get_history(path,market=None,symbol=None):
     q+=" ORDER BY asof DESC,id DESC"
     x=pd.read_sql_query(q,c,params=args); c.close(); return x
 
-def export_pool(path,outdir):
+def observation_view(raw_pool, market_db_path=None):
+    """Separate current usable records from raw historical evidence."""
+    names, blocked = {}, {}
+    if market_db_path is not None:
+        from daxia.market_data import identity_catalog
+        names, blocked = identity_catalog(market_db_path)
+    current, quarantined = [], []
+    for raw in raw_pool.to_dict("records"):
+        market, symbol = str(raw["market"]), str(raw["symbol"])
+        key = (market, symbol)
+        reason = blocked.get(key)
+        if market == "CN" and not valid_cn_code(symbol):
+            reason = reason or "A股原始代码非6位，待核验；不补零、不合并"
+        seen = valid_asof(raw.get("last_seen"))
+        if seen is None:
+            reason = (reason + "；" if reason else "") + "旧版最近扫描日期异常，等待重新扫描"
+        name, source = names.get(key, ("未登记名称", "未核验"))
+        if reason:
+            quarantined.append({**raw, "company_name": name, "name_source": source,
+                                "quality_reason": reason, "archive_only": True})
+        else:
+            current.append({**raw, "company_name": name, "name_source": source, "last_seen": seen})
+    cols = list(raw_pool.columns) + ["company_name", "name_source"]
+    return (pd.DataFrame(current, columns=cols),
+            pd.DataFrame(quarantined, columns=cols + ["quality_reason", "archive_only"]))
+
+
+def export_pool(path,outdir,market_db_path=None):
     out=Path(outdir); out.mkdir(parents=True,exist_ok=True)
-    pool=get_pool(path); history=get_history(path)
+    raw_pool=get_pool(path); raw_history=get_history(path)
+    pool, quarantined=observation_view(raw_pool, market_db_path)
+    blocked = {}
+    if market_db_path is not None:
+        from daxia.market_data import identity_catalog
+        _, blocked = identity_catalog(market_db_path)
+    history_keep = [((m, s) not in blocked and (m != "CN" or valid_cn_code(s))
+                      and valid_asof(d) is not None)
+                    for m,s,d in zip(raw_history["market"],raw_history["symbol"],raw_history["asof"])]
+    history=raw_history.loc[history_keep].copy()
     pool.to_csv(out/"observation_pool.csv",index=False,encoding="utf-8-sig")
     history.to_csv(out/"observation_history.csv",index=False,encoding="utf-8-sig")
+    quarantined.to_csv(out/"identity_quarantine_ARCHIVE_ONLY.csv",index=False,encoding="utf-8-sig")
+    # Preserve all prior rows verbatim; never present this archive as a signal.
+    raw_pool.to_csv(out/"observation_pool_RAW_ARCHIVE_ONLY.csv",index=False,encoding="utf-8-sig")
+    raw_history.to_csv(out/"observation_history_RAW_ARCHIVE_ONLY.csv",index=False,encoding="utf-8-sig")
     return pool,history
 
 

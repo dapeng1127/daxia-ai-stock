@@ -3,6 +3,7 @@ import os, sqlite3, json, smtplib
 from email.message import EmailMessage
 from pathlib import Path
 import pandas as pd
+from daxia.symbol_identity import valid_cn_code, valid_asof
 
 def connect_alerts(path):
     p=Path(path); p.parent.mkdir(parents=True,exist_ok=True)
@@ -50,14 +51,21 @@ def build_alert_candidates(scan_results,cfg):
     return pd.DataFrame(rows).sort_values(["score","market","symbol"],ascending=[False,True,True])
 
 def persist_new_events(candidates,db_path):
-    con=connect_alerts(db_path); new_ids=[]
+    new_ids=[]
     if candidates.empty:
-        con.close(); return new_ids
-    for _,r in candidates[candidates.alert_status.isin(["WATCH","TECHNICAL_SIGNAL"])].iterrows():
+        return new_ids
+    eligible = candidates[candidates.alert_status.isin(["WATCH","TECHNICAL_SIGNAL"])]
+    for _, r in eligible.iterrows():
+        if valid_asof(r.get("asof")) is None:
+            raise ValueError("信号缺少有效asof日期")
+        if str(r["market"]).upper() == "CN" and not valid_cn_code(str(r["symbol"])):
+            raise ValueError("A股信号代码非6位，拒绝写入")
+    con=connect_alerts(db_path)
+    for _,r in eligible.iterrows():
         cur=con.execute("""INSERT OR IGNORE INTO signal_events
           (market,symbol,signal_date,signal_type,score,status,details)
           VALUES(?,?,?,?,?,?,?)""",
-          (str(r.market),str(r.symbol),str(r.asof),str(r.signal_type),int(r.score),
+          (str(r.market),str(r.symbol),valid_asof(r["asof"]),str(r.signal_type),int(r.score),
            str(r.alert_status),r.to_json(force_ascii=False)))
         if cur.rowcount:
             new_ids.append(cur.lastrowid)

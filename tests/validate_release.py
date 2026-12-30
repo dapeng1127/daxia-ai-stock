@@ -181,7 +181,7 @@ with tempfile.TemporaryDirectory() as tmp:
     dates = pd.bdate_range("2025-01-01", periods=160)
     close = [50 + i * 0.08 + (i % 7) * 0.03 for i in range(len(dates))]
     sample = pd.DataFrame({
-        "date": dates.strftime("%Y-%m-%d"), "symbol": "TEST", "market": "CN",
+        "date": dates.strftime("%Y-%m-%d"), "symbol": "600001", "market": "CN",
         "open": close, "high": [v * 1.01 for v in close],
         "low": [v * 0.99 for v in close], "close": close,
         "volume": 1000000, "turnover": [v * 1000000 for v in close],

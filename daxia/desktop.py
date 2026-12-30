@@ -32,7 +32,7 @@ def read_app_version(base, cfg):
 def main():
     from daxia.scanner import load_config, scan_market
     from daxia.alerts import run_alerts
-    from daxia.observer import update_pool, get_pool, export_pool
+    from daxia.observer import update_pool, get_pool, export_pool, observation_view
     from daxia.market_data import import_csv as import_market_csv, coverage_report
 
     base = app_dir()
@@ -67,11 +67,12 @@ def main():
 
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=True, padx=12, pady=8)
-    cols = ("market", "symbol", "current_status", "score", "last_seen", "last_close", "reason")
-    labels = {"market": "市场", "symbol": "代码", "current_status": "状态", "score": "评分",
-              "last_seen": "最近扫描", "last_close": "最新收盘价", "reason": "未通过条件"}
-    widths = {"market": 70, "symbol": 110, "current_status": 110, "score": 70,
-              "last_seen": 120, "last_close": 120, "reason": 390}
+    cols = ("market", "symbol", "company_name", "name_source", "current_status", "score", "last_seen", "last_close", "reason")
+    labels = {"market": "市场", "symbol": "代码", "company_name": "股票名称", "name_source": "名称来源",
+              "current_status": "状态", "score": "评分",
+              "last_seen": "最近扫描数据日期", "last_close": "最新收盘价", "reason": "未通过条件"}
+    widths = {"market": 60, "symbol": 95, "company_name": 170, "name_source": 180,
+              "current_status": 110, "score": 60, "last_seen": 135, "last_close": 100, "reason": 240}
     market_pages = {}
     market_trees = {}
     market_names = {"CN": "A股", "US": "美股"}
@@ -113,9 +114,11 @@ def main():
             tree.heading(c, text=labels[c])
             tree.column(c, width=widths[c], anchor="center" if c != "reason" else "w")
         y = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=y.set)
-        tree.pack(side="left", fill="both", expand=True)
+        x = ttk.Scrollbar(table_frame, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=y.set, xscrollcommand=x.set)
+        x.pack(side="bottom", fill="x")
         y.pack(side="right", fill="y")
+        tree.pack(side="left", fill="both", expand=True)
         market_pages[market_code] = (page, page_status)
         market_trees[market_code] = tree
 
@@ -160,14 +163,17 @@ def main():
                 fundamentals_status.set(f"基本面数据读取失败：{exc}")
         else:
             fundamentals_status.set("基本面数据：本快速版不要求，可选导入")
-        pool = get_pool(cfg["observation_pool"]["database"])
+        raw_pool = get_pool(cfg["observation_pool"]["database"])
+        pool, quarantined = observation_view(raw_pool, str(db))
         for market_code, tree in market_trees.items():
             for item in tree.get_children():
                 tree.delete(item)
             subset = pool[pool.market.astype(str).str.upper() == market_code] if not pool.empty else pool
             for _, row in subset.iterrows():
                 tree.insert("", "end", values=tuple(row.get(c, "") for c in cols))
-            market_pages[market_code][1].set(f"{market_names[market_code]}观察池：{len(subset)} 只")
+            hidden = sum(quarantined["market"].astype(str).str.upper() == market_code)
+            market_pages[market_code][1].set(
+                f"{market_names[market_code]}当前观察池：{len(subset)} 只；异常历史隔离 {hidden} 条（导出观察档案查看）")
         try:
             coverage = coverage_report(str(db))
             bar_count = int(coverage["bars"].sum()) if not coverage.empty else 0
@@ -188,10 +194,10 @@ def main():
             )
         overview_summary.set(
             f"全球行情覆盖：{symbol_count} 只股票 / {bar_count} 条日线\n"
-            f"全球观察池：{len(pool)} 只\n数据目录：{user_data}"
+            f"当前观察池：{len(pool)} 只；异常历史隔离 {len(quarantined)} 条\n数据目录：{user_data}"
         )
         status_var.set(
-            f"全球观察池 {len(pool)} 只 | 行情覆盖 {symbol_count} 只股票 / {bar_count} 条日线 | 数据目录：{user_data}"
+            f"当前观察池 {len(pool)} 只 | 异常历史隔离 {len(quarantined)} 条 | 行情覆盖 {symbol_count} 只股票 / {bar_count} 条日线 | 数据目录：{user_data}"
         )
 
     def do_scan(market_code=None, offline=False):
@@ -214,7 +220,7 @@ def main():
                 root.after(0, lambda: (refresh(), messagebox.showinfo(
                     "离线扫描完成" if offline else "扫描完成",
                     f"扫描 {len(results)} 只；观察候选 {len(candidates)} 条；状态变化 {len(changes)} 条。"
-                    + ("\\n本次仅使用本机已保存的历史行情，未请求网络数据。" if offline else "")
+                    + ("\n本次仅使用本机已保存的历史行情，未请求网络数据。" if offline else "")
                 )))
             except Exception as exc:
                 detail = traceback.format_exc()
@@ -223,7 +229,7 @@ def main():
                     log_dir.mkdir(parents=True, exist_ok=True)
                     log_file = log_dir / "market_scan_error.log"
                     log_file.write_text(detail, encoding="utf-8")
-                    msg = f"{type(exc).__name__}: {exc}\\n\\n详细错误已保存到：\\n{log_file}"
+                    msg = f"{type(exc).__name__}: {exc}\n\n详细错误已保存到：\n{log_file}"
                 except Exception:
                     msg = f"{type(exc).__name__}: {exc}"
                 root.after(0, lambda text=msg: messagebox.showerror("扫描失败", text))
@@ -245,7 +251,7 @@ def main():
                     refresh()
                     detail = result["message"]
                     if result.get("errors"):
-                        detail += "\\n\\n异常示例：\\n" + "\\n".join(result["errors"][:8])
+                        detail += "\n\n异常示例：\n" + "\n".join(result["errors"][:8])
                     messagebox.showinfo("美股基本面采集完成", detail)
                 root.after(0, done)
             except Exception as exc:
@@ -268,9 +274,9 @@ def main():
                     log_dir.mkdir(parents=True, exist_ok=True)
                     log_file = log_dir / "market_discovery_error.log"
                     log_file.write_text(detail, encoding="utf-8")
-                    msg = f"{type(exc).__name__}: {exc}\\n\\n详细错误已保存到：\\n{log_file}"
+                    msg = f"{type(exc).__name__}: {exc}\n\n详细错误已保存到：\n{log_file}"
                 except Exception:
-                    msg = f"{type(exc).__name__}: {exc}\\n\\n无法写入错误日志。"
+                    msg = f"{type(exc).__name__}: {exc}\n\n无法写入错误日志。"
                 root.after(0, lambda text=msg: messagebox.showerror("股票名单发现失败", text))
             finally:
                 root.after(0, refresh)
@@ -309,7 +315,8 @@ def main():
                     health = market_data_health(str(db), market_code or "CN")
                     errors = result.get("errors", [])
                     detail = result.get("message", "") + (
-                        f"\\n\\n本地数据覆盖：股票名单 {health['listed_symbols']} 只；"
+                        f"\n\n本地数据覆盖：累计可更新登记 {health['listed_symbols']} 只（含历史名单）；"
+                        f"代码冲突/非6位隔离 {health['identity_excluded_symbols']} 只；"
                         f"已有行情 {health['symbols_with_data']} 只；"
                         f"达到 {health['minimum_bars']} 个交易日 {health['symbols_with_minimum_history']} 只；"
                         f"无行情 {health['symbols_without_data']} 只；"
@@ -317,9 +324,9 @@ def main():
                         f"最新日期 {health['latest_date'] or '暂无'}。"
                     )
                     if result.get("symbols", 0) >= 100:
-                        detail += "\\n\\n当前为首轮试运行：每个市场最多更新100只股票。"
+                        detail += "\n\n当前为首轮试运行：每个市场最多更新100只股票。"
                     if not result.get("updated_symbols") and not errors:
-                        detail += "\\n\\n注意：本次没有新增或修正任何行情记录，请检查股票名单、数据源连通性和返回数据。"
+                        detail += "\n\n注意：本次没有新增或修正任何行情记录，请检查股票名单、数据源连通性和返回数据。"
                     if errors:
                         detail += "\n\n部分异常（最多显示前10项）：\n" + "\n".join(errors[:10])
                     messagebox.showinfo("市场行情更新完成", detail)
@@ -390,8 +397,10 @@ def main():
             messagebox.showerror("导入失败", str(exc))
 
     def export_data():
-        _pool, _history = export_pool(cfg["observation_pool"]["database"], user_data / "exports")
-        messagebox.showinfo("导出完成", f"观察池和历史记录已导出到：{user_data / 'exports'}")
+        _pool, _history = export_pool(cfg["observation_pool"]["database"], user_data / "exports",
+                                      market_db_path=str(db))
+        messagebox.showinfo("导出完成", f"观察池和历史记录已导出到：{user_data / 'exports'}\n"
+                           "异常历史见 identity_quarantine_ARCHIVE_ONLY.csv。RAW_ARCHIVE_ONLY 文件保留原记录，仅供核验，不是有效信号。")
 
     ttk.Button(bottom, text="刷新观察池", command=refresh).pack(side="left", padx=4)
     ttk.Button(bottom, text="导入行情CSV", command=import_csv).pack(side="left", padx=4)

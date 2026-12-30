@@ -10,6 +10,7 @@ import time
 import pandas as pd
 
 from daxia.market_data import connect, import_csv
+from daxia.symbol_identity import legacy_identity_gate
 
 
 # Honor Eastmoney's advised cooldown rather than retrying the same
@@ -31,11 +32,13 @@ def _cn_em_record_failure(error):
 def _symbols(db_path: str) -> list[tuple[str, str, str | None]]:
     con = connect(db_path)
     try:
+        con.execute("BEGIN")
+        blocked, _ = legacy_identity_gate(con)
         rows = con.execute(
             "SELECT market, symbol, MAX(currency) FROM symbol_master "
             "WHERE active=1 GROUP BY market, symbol ORDER BY market, symbol"
         ).fetchall()
-        return [(str(m).upper(), str(s).upper(), c) for m, s, c in rows]
+        return [(str(m).upper(), str(s).upper(), c) for m, s, c in rows if (m, s) not in blocked]
     finally:
         con.close()
 
@@ -471,25 +474,48 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
             entries.extend(_normalize_symbol_list("US", frame.rename(columns={symbol_col: "symbol", name_col: "name"} if name_col else {symbol_col: "symbol"})))
         source = "Nasdaq Trader symbol directories"
 
+    # The provider directories can overlap. Count the retained records, unique
+    # exact symbol keys and the cumulative registry separately. No automatic
+    # delisting, deletion or change to existing active flags on absent keys.
+    returned = len(entries)
+    unique = {}
+    conflicting_names = set()
+    for m, symbol, name, currency in entries:
+        previous = unique.get(symbol)
+        if previous is not None and previous[2] and name and previous[2] != name:
+            conflicting_names.add(symbol)
+        if previous is None or (not previous[2] and name):
+            unique[symbol] = (m, symbol, name, currency)
+    entries = [(m, symbol, "" if symbol in conflicting_names else name, currency)
+               for m, symbol, name, currency in unique.values()]
     con = connect(db_path)
     try:
+        con.execute("BEGIN IMMEDIATE")
         before = con.execute("SELECT COUNT(*) FROM symbol_master WHERE market=?", (market,)).fetchone()[0]
         con.executemany(
-            """INSERT INTO symbol_master(market,symbol,company_name,currency,active)
-               VALUES(?,?,?,?,1)
+            """INSERT INTO symbol_master(market,symbol,company_name,currency,name_source,active)
+               VALUES(?,?,?,?,?,1)
                ON CONFLICT(market,symbol) DO UPDATE SET
                  company_name=COALESCE(NULLIF(excluded.company_name,''),symbol_master.company_name),
+                 name_source=CASE WHEN NULLIF(excluded.company_name,'') IS NOT NULL
+                                  THEN excluded.name_source ELSE symbol_master.name_source END,
                  currency=excluded.currency, active=1""",
-            entries,
+            [(m, symbol, name, currency, source if name else None)
+             for m, symbol, name, currency in entries],
         )
         con.commit()
         after = con.execute("SELECT COUNT(*) FROM symbol_master WHERE market=?", (market,)).fetchone()[0]
     finally:
         con.close()
     return {
-        "market": market, "source": source, "discovered": len(entries),
+        "market": market, "source": source, "discovered": returned,
+        "returned_unique": len(entries), "name_conflicts": len(conflicting_names),
         "new_symbols": max(0, after - before), "registered_total": after,
-        "message": f"{market}名单发现完成：获取 {len(entries)} 条，新增 {max(0, after-before)} 只，当前登记 {after} 只。来源：{source}。"
+        "not_returned_this_time": after - len(entries),
+        "message": (f"{market}名单发现完成：本次符合筛选返回 {returned} 条，去重后 {len(entries)} 只；"
+                    f"新增 {max(0, after-before)} 只，累计登记 {after} 只。\n"
+                    f"累计中本次未返回 {after-len(entries)} 只（仅历史差额，未判定退市或删除）；"
+                    f"目录名称冲突 {len(conflicting_names)} 只（保留原名或待核验）。\n来源：{source}。")
     }
 
 
@@ -498,10 +524,8 @@ def market_data_health(db_path: str, market: str, minimum_bars: int = 100) -> di
     market = str(market).strip().upper()
     con = connect(db_path)
     try:
-        listed = int(con.execute(
-            "SELECT COUNT(DISTINCT symbol) FROM symbol_master WHERE market=? AND active=1",
-            (market,),
-        ).fetchone()[0])
+        con.execute("BEGIN")
+        blocked, _ = legacy_identity_gate(con)
         rows = con.execute(
             """SELECT s.symbol, COUNT(b.date) AS bars, MAX(b.date) AS last_date
                FROM symbol_master s
@@ -512,6 +536,9 @@ def market_data_health(db_path: str, market: str, minimum_bars: int = 100) -> di
         ).fetchall()
     finally:
         con.close()
+    excluded = sum(1 for symbol, _bars, _last in rows if (market, symbol) in blocked)
+    rows = [r for r in rows if (market, r[0]) not in blocked]
+    listed = len(rows)
     covered = sum(1 for _symbol, bars, _last in rows if int(bars or 0) >= int(minimum_bars))
     with_data = sum(1 for _symbol, bars, _last in rows if int(bars or 0) > 0)
     zero_data = listed - with_data
@@ -519,6 +546,7 @@ def market_data_health(db_path: str, market: str, minimum_bars: int = 100) -> di
     return {
         "market": market,
         "listed_symbols": listed,
+        "identity_excluded_symbols": excluded,
         "symbols_with_data": with_data,
         "symbols_with_minimum_history": covered,
         "symbols_without_data": zero_data,
