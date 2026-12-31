@@ -95,6 +95,8 @@ def main():
               "current_status": 110, "score": 60, "last_seen": 135, "last_close": 100, "reason": 240}
     market_pages = {}
     market_trees = {}
+    recent_scan_details = {}
+    detail_windows = {}
     market_names = {"CN": "A股", "US": "美股"}
     # Batch count limits total work, not request frequency. The provider's
     # established serial pacing and checkpoint behavior are unchanged.
@@ -148,6 +150,10 @@ def main():
         ttk.Button(page_bar, text=f"发现{market_label}股票", command=lambda m=market_code: discover_market(m)).pack(side="right", padx=4)
         # Fundamentals collection is intentionally hidden in the technical-only beta.
         ttk.Button(page_bar, text=f"扫描{market_label}", command=lambda m=market_code: do_scan(m)).pack(side="right", padx=4)
+        detail_bar = ttk.Frame(page)
+        detail_bar.pack(fill="x", pady=(0, 5))
+        ttk.Button(detail_bar, text="查看单股K线 / 入选依据", command=lambda m=market_code: open_stock_detail(m)).pack(side="left")
+        ttk.Label(detail_bar, text="双击任意观察股打开详情；未选中时可输入准确股票代码。").pack(side="left", padx=8)
         table_frame = ttk.Frame(page)
         table_frame.pack(fill="both", expand=True)
         tree = ttk.Treeview(table_frame, columns=cols, show="headings")
@@ -162,6 +168,7 @@ def main():
         tree.pack(side="left", fill="both", expand=True)
         market_pages[market_code] = (page, page_status)
         market_trees[market_code] = tree
+        tree.bind("<Double-1>", lambda event, m=market_code: open_stock_detail(m, event))
 
     # Dedicated fundamentals workspace, separate from the three market watchlists.
     fundamentals_page = ttk.Frame(notebook, padding=8)
@@ -189,6 +196,38 @@ def main():
 
     bottom = ttk.Frame(root, padding=12)
     bottom.pack(fill="x")
+
+    def open_stock_detail(market, event=None):
+        from daxia.stock_detail import StockDetailWindow, normalize_key
+        tree = market_trees[market]
+        try:
+            if event is not None:
+                if tree.identify_region(event.x, event.y) not in ("cell", "tree"):
+                    return
+                iid = tree.identify_row(event.y)
+                if not iid:
+                    return
+            else:
+                selection = tree.selection()
+                iid = selection[0] if selection else None
+            if iid:
+                values = tree.item(iid, "values")
+                if not values or str(values[0]).upper() != market:
+                    return
+                symbol = str(values[1])
+            else:
+                symbol = simpledialog.askstring("单股K线", "输入准确股票代码（A股必须6位，不自动补零）", parent=root)
+                if symbol is None: return
+            key = normalize_key(market, symbol)
+            old = detail_windows.get(key)
+            if old is not None and old.window.winfo_exists():
+                old.window.destroy()
+            detail_windows[key] = StockDetailWindow(root, db, cfg["observation_pool"]["database"], cfg["alerts"]["database"], cfg, *key, recent=recent_scan_details)
+        except Exception as exc:
+            messagebox.showerror("无法查看单股详情", str(exc))
+
+    def remember_scan(details):
+        recent_scan_details.update(details)
 
     def refresh():
         for item in fundamentals_tree.get_children():
@@ -258,7 +297,9 @@ def main():
                     raise RuntimeError("当前市场没有满足扫描最低数据要求的股票。请先点击“更新行情”，确认已有至少100个交易日的有效日线后再扫描。")
                 candidates, _events, _email = run_alerts(results, cfg)
                 changes = update_pool(candidates, cfg["observation_pool"]["database"], cfg)
-                root.after(0, lambda: (refresh(), messagebox.showinfo(
+                from daxia.stock_detail import capture_candidates
+                details = capture_candidates(candidates, cfg, market_code)
+                root.after(0, lambda: (remember_scan(details), refresh(), messagebox.showinfo(
                     "离线扫描完成" if offline else "扫描完成",
                     f"扫描 {len(results)} 只；观察候选 {len(candidates)} 条；状态变化 {len(changes)} 条。"
                     + ("\n本次仅使用本机已保存的历史行情，未请求网络数据。" if offline else "")
