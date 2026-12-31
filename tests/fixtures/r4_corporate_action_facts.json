@@ -1,0 +1,37 @@
+{
+  "metadata_status": "ACTUAL_CORPORATE_ACTION_FACTS_ONLY_ROOT_VERIFIED; not OHLC, factors, or provider revision publication",
+  "fact_extract_sha_is_not_original_document_sha": true,
+  "events": [
+    {
+      "case": "CATL_2022H1_cash",
+      "market": "CN", "symbol": "300750",
+      "announcement_date": "2022-09-21",
+      "record_date": "2022-09-27", "ex_date": "2022-09-28",
+      "cash_cny_per_10_pre_tax": "6.5280", "capitalization_transfer_per_10": "0",
+      "action": "cash_dividend",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2022-09-21/1214641129.PDF",
+      "provider_first_published_at": null, "provider_revision_published_at": null
+    },
+    {
+      "case": "CATL_2022_annual_cash_transfer",
+      "market": "CN", "symbol": "300750",
+      "announcement_date": "2023-04-18",
+      "record_date": "2023-04-25", "ex_date": "2023-04-26",
+      "cash_cny_per_10_pre_tax": "25.20", "capitalization_transfer_per_10": "8",
+      "bonus_shares_per_10": "0", "action": "cash_and_capitalization_transfer",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2023-04-18/1216457838.PDF",
+      "provider_first_published_at": null, "provider_revision_published_at": null
+    },
+    {
+      "case": "NVIDIA_2024_split",
+      "market": "US", "symbol": "NVDA",
+      "announcement_date": "2024-05-22",
+      "record_date": "2024-06-06", "distribution_after_close": "2024-06-07",
+      "first_split_adjusted_trading_date": "2024-06-10",
+      "split_ratio": "10:1", "action": "stock_split",
+      "notice_url": "https://investor.nvidia.com/news/press-release-details/2024/NVIDIA-Announces-Financial-Results-for-First-Quarter-Fiscal-2025/",
+      "completion_url": "https://investor.nvidia.com/news/press-release-details/2024/NVIDIA-Announces-Financial-Results-for-Second-Quarter-Fiscal-2025/default.aspx",
+      "provider_first_published_at": null, "provider_revision_published_at": null
+    }
+  ]
+}

@@ -75,6 +75,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Paper GUI synthetic contract failed" }
           python -u tests/test_paper_gui_r4.py --native 2>&1 | Tee-Object -FilePath r4-windows-evidence/paper-gui-native-tk-test.log
           if ($LASTEXITCODE -ne 0) { throw "Paper GUI native Windows Tk test failed" }
+      - name: Verify isolated stage-3 candidate contracts (synthetic only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Path r4-windows-evidence -Force | Out-Null
+          python -u tests/test_volume_standard_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/stage3-volume-test.log
+          if ($LASTEXITCODE -ne 0) { throw "Stage-3 volume candidate failed" }
+          python -u tests/test_adjustment_versions_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/stage3-adjustment-test.log
+          if ($LASTEXITCODE -ne 0) { throw "Stage-3 adjustment candidate failed" }
+          python -u tests/test_import_date_gate_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/stage3-date-gate-test.log
+          if ($LASTEXITCODE -ne 0) { throw "Stage-3 date gate candidate failed" }
       - name: Build QA-only portable Windows executable
         run: python -m PyInstaller --noconfirm --clean installer/daxia_ai.spec
       - name: Run actual frozen executable with Python removed from PATH
