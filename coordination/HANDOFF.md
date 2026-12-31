@@ -79,3 +79,24 @@ Every submission must state:
 - Baseline EXE SHA256: `6a4fd7f75c4053c8ba3374ac8fcc4258452f12605f0688d8c39de6757a10b423`
 - Required first action: reproduce paired interactive normal-PATH and restricted-PATH launches with the same binary in fresh directories; capture complete process evidence and a newly generated self-test report. Root cause must be established before patching.
 - After any minimal fix: submit exact SHA and logs to DA-003 for independent retest. GPT alone may close the bug.
+
+
+## Active consolidated remediation dispatch — after REVIEW-R4-20261231-901
+
+Engineering baseline remains `integration/v3.6-r4-20261230@53ee62805e8380439241b1a5d31acd5ec929adc2`. Latest DA-001/002/003 review evidence is in `coordination/REVIEW_LOG.md`; source review submission SHA: `6e3f4b4dd4614292254c0823d3a519ff23205daa`.
+
+### dot action queue
+1. **P0 BUG-R4-004 / Issue #3 / DA-001 review:** first freeze/hash the 72 conflict list and read-only DB snapshot. Reproduce full production path including persistence, restart, migration, CSV import and scan-pool rebuild. Prove the 72-item intersection with runtime scan pools is empty. Root cause before patch. No remap, merge, release, or database writes.
+2. **P1 BUG-R4-005 / Issue #2 / DA-003 review:** reproduce paired same-binary normal-PATH and restricted-PATH launch tests in fresh directories; capture full progress, stdout/stderr, exit code, process/window evidence and newly generated report. Do not stop prematurely.
+3. **P1 BUG-R4-003 / DA-001 review:** produce 64-row per-security identity evidence, raw source OHLCV, volume units, adjustment factors, date coverage and gap reconciliation; preserve AUDIT_ONLY.
+4. **P1 BUG-R4-001 / DA-001 review:** establish lawful provider/account entitlements and retrieve real daily bars for 20 representative US securities. No paid plan without user approval; no rate-limit bypass.
+5. **P1 BUG-R4-002 / DA-002 review:** retain original LWR assertion/log; export per-period intermediate values for 12/14/16, run all distance checks separately, establish formula/root cause, then test on real historical data. LWR=14 remains candidate only.
+
+### Review and closure
+- DA-001 reviews 004, 003, 001.
+- DA-002 reviews 002.
+- DA-003 reviews 005.
+- dot supplies exact base/result SHA, changed files, focused/full logs and artifact SHA256.
+- GPT adjudicates all specialist reviews and alone closes bugs.
+- Work in priority order P0 first; parallel evidence gathering is allowed only where it does not touch the same files/data.
+- No production/main merge, production config change, historical DB modification, or formal release without explicit approval.
