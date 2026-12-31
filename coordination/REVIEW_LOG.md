@@ -68,3 +68,30 @@ Get-Content: Cannot find path 'C:\Users\Administrator\Documents\ChatGPT\数据�
 - This is a shell read error after intervention, not a crash trace. No screenshot or complete application trace. Cause unknown. No inference that all desktop launches fail.
 - Required from dot: reproduce paired interactive isolated CMD and restricted-PATH runs with same binary, fresh directories and same timeout. Capture timestamps per check, stdout/stderr, exit code, window evidence and fresh report. Identify first divergence before patching. Submit exact fix SHA if needed, focused and full regression logs, clean Windows without Python, Tk trade/restart and SQLite reconciliation evidence including historical DB and AUDIT_ONLY isolation.
 - Result: PARTIAL for package integrity and BLOCKED for independent runtime acceptance. No production authorization. GPT to assign ID and adjudicate. No code/config/database changes or closure.
+
+## 2026-12-31 独立审核（GPT 按岗位范围复核，非三人签署）
+
+以下各项共同基准为 integration/v3.6-r4-20261230 @ `53ee62805e8380439241b1a5d31acd5ec929adc2`，已核对分支头。证据来自 [Actions 52910954698](https://github.com/dapeng1127/daxia-ai-stock/actions/runs/52910954698) 对应本地留档 work/DA003_53ee/windows/current-run/，下列为实测 SHA256。独立执行文件哈希、源码与日志对照及断言复算，未重跑 CI、联网行情或实机测试。全部生产授权 NO，台账状态不变。
+
+### REVIEW-R4-20261231-001
+
+- DA-001 范围认领 BUG-R4-004 / P0 / BLOCKED。full-regression/test_field_identity_r4.py.log `7dbf782064845aa34436a5926802c513aac3e1d94656325e2b444c2074a2907a`，db-migration-synthetic-test.log `3707c3a802390c182ec2bf8861cdaeaea90d9fc69a44280dda582e31e780e774`。
+- tests/test_field_identity_r4.py:101 对照 QUARANTINE 仅验证 59、000059、9、000009 四个样例，迁移日志明确 synthetic only。无法证明实际72项全部隔离，也未发现实际泄漏证据。dot 提交只读冲突清单、权威身份与逐项冲突依据、同一快照下与运行扫描池交集为空的核验日志及哈希。继续隔离，禁止补零合并或放行。
+
+### REVIEW-R4-20261231-002
+
+- DA-001 范围认领 BUG-R4-001 / P1 / BLOCKED。yahoo-throttle-test.log `ecce817013f0ad217780b736d60bfc33ebcf325cf89b8d8c1e182be9447fd3e9`。tests/test_market_rate_limit_resume_r4.py:51,59 使用 F000，日志为1次调用、99只延后、无真实网络。不能确认实时可用性或重现真实零行。dot 补供应商授权与账户权限、20只美股真实日线、脱敏请求响应及分证券行数、时区、单位和复权口径。
+
+### REVIEW-R4-20261231-003
+
+- DA-001 范围认领 BUG-R4-003 / P1 / BLOCKED。stage3-adjustment-test.log `5326ed4983b1d07c1f352197b7e70a51b645655d0145ddd7639f00b057327d7c` 记录15项 OK。身份测试第130行模拟目录响应。所审证据未提供64只逐证券对账。dot 补证券身份有效期、原始来源、逐日 OHLCV、复权因子与缺口解释，核对台账所述23543行并交付差异表和哈希。维持 AUDIT_ONLY。
+
+### REVIEW-R4-20261231-004
+
+- DA-002 范围认领 BUG-R4-002 / P1 / FAIL（原断言），根因待查。full-regression/test_param_sensitivity.py.log `fd6ba3fd7009c2acb4c1af668a6fa5edbe8a1a01ec099bece84ef98e06cf8e01`。
+- Python ast.literal_eval 解析原日志末行，对照 tests/test_param_sensitivity.py:43。n=9/12/14/16/18 计数 11/0/10/0/0。12、16 相对14差值均为10，超过 max(5,int(10*0.5))=5。原循环在12中止，16为独立复算，后续距离断言未执行。工作流第126行识别已知失败。当前 Python 缺 pandas，未重算指标。
+- dot 保留原断言及日志，逐周导出12/14/16窗口极值、平滑初值、交叉及过滤条件，独立公式比对并单跑距离测试，补真实历史样本内外验证。14仅候选，尚不能归因代码错误。
+
+### REVIEW-R4-20261231-005
+
+- DA-003 范围 / PARTIAL（无单独登记 Bug）。frozen_binary_evidence.json `ce23be9d98d73c3a088b33ac46cdbaa458ee68fcb06b872d7f6912e6e56a6d9d`。独立核对 DaxiaAI.exe 85292741 字节，SHA256 `6a4fd7f75c4053c8ba3374ac8fcc4258452f12605f0688d8c39de6757a10b423` 与记录一致。clean_machine_without_python=false。需同哈希实体无 Python Windows 启动、原生 GUI 买卖撤单、重启账本恢复及旧库隔离证据。
