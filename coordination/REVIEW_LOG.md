@@ -121,3 +121,15 @@ Get-Content: Cannot find path 'C:\Users\Administrator\Documents\ChatGPT\数据�
 - Required from dot: reproduce with the exact same EXE hash in paired interactive isolated CMD and restricted-PATH runs, fresh data directories and a fixed documented timeout. Capture start/end timestamps, per-check progress, stdout/stderr, process exit code, window evidence, and newly generated self-test report. Identify the first divergence before proposing a minimal fix.
 - Re-test after fix: DA-003 independently repeats package hash verification, normal launch, restricted-PATH launch, clean Windows without Python, native Tk trading workflow, restart/ledger reconciliation, historical DB isolation, and AUDIT_ONLY exclusion.
 - Production authorization: `NO`. No code/config/database change or closure authorized by this review.
+
+
+## GPT triage — REVIEW-R4-20261231-901
+
+- Source review submission SHA: `6e3f4b4dd4614292254c0823d3a519ff23205daa`.
+- Engineering baseline remains `integration/v3.6-r4-20261230@53ee62805e8380439241b1a5d31acd5ec929adc2`.
+- `BUG-R4-004`: P0, remain BLOCKED pending complete 72-item production-path proof. Potential isolation gap is a credible safety concern, not proof of actual leakage. dot must reproduce all edge cases and produce an empty runtime scan-pool intersection; no merge/remap/release. GitHub Issue #3.
+- `BUG-R4-003`: P1, remain BLOCKED. dot to assemble 64-security identity/source/OHLCV/adjustment/coverage evidence; DA-001 independently reviews. AUDIT_ONLY remains enforced.
+- `BUG-R4-001`: P1, remain BLOCKED. dot + DA-001 to test legal provider account entitlements and real 20-symbol US daily bars; no paid subscription without user approval.
+- `BUG-R4-002`: P1 investigation, original LWR sensitivity assertion remains FAIL. dot to export per-window intermediate values and independently run skipped distance checks; DA-002 reviews formulas and real-history validation. LWR=14 remains candidate only.
+- `BUG-R4-005`: P1, IN_PROGRESS; dot reproduces same-EXE paired launch conditions; DA-003 independently retests.
+- No issue is closed. No production authorization. Preserve original assertions, historical databases, 72-code isolation, and current production configuration.
