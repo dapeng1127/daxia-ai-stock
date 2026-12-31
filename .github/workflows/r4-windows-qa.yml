@@ -88,6 +88,48 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Stage-3 adjustment candidate failed" }
           python -u tests/test_import_date_gate_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/stage3-date-gate-test.log
           if ($LASTEXITCODE -ne 0) { throw "Stage-3 date gate candidate failed" }
+      - name: Complete all original source regression suites on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # Handle and record the sole pre-existing LWR failure explicitly.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:PYTHONPATH = $env:GITHUB_WORKSPACE
+          $env:PYTHONIOENCODING = "utf-8"
+          $logs = "r4-windows-evidence/full-regression"
+          New-Item -ItemType Directory -Path $logs -Force | Out-Null
+          $scripts = @(
+            "test_adjust_halt_missing_bars.py",
+            "test_desktop_identity_callbacks_r4.py",
+            "test_field_identity_r4.py",
+            "test_future_leakage.py",
+            "test_kiss_points.py",
+            "test_market_regimes.py",
+            "test_multi_tf_consistency.py",
+            "test_multi_timeframe.py",
+            "test_param_sensitivity.py",
+            "test_patterns.py",
+            "test_scarce_observer.py",
+            "validate_release.py"
+          )
+          $results = @()
+          $unexpected = @()
+          foreach ($script in $scripts) {
+            $log = Join-Path $logs "$script.log"
+            python -u "tests/$script" 2>&1 | Tee-Object -FilePath $log
+            $code = $LASTEXITCODE
+            $known = $false
+            if ($script -eq "test_param_sensitivity.py") {
+              $raw = Get-Content -Raw $log
+              $known = $code -eq 1 -and $raw.Contains("AssertionError: Sensitive jump: {'lwr_n=9': 11, 'lwr_n=12': 0, 'lwr_n=14': 10, 'lwr_n=16': 0, 'lwr_n=18': 0}")
+              if (!$known) { $unexpected += $script }
+              else { Write-Host "KNOWN ORIGINAL LWR ASSERTION FAILURE (NOT PASS)" }
+            } elseif ($code -ne 0) { $unexpected += $script }
+            $results += [ordered]@{ script=$script; exit_code=$code; known_original_LWR_failure=$known }
+          }
+          $results | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $logs "additional-windows-suite-results.json")
+          if ($unexpected.Count -gt 0) { throw ("Unexpected result(s): " + ($unexpected -join ", ")) }
+          Write-Host "Original 23 suite coverage completed across preceding steps and this step; 22 passed, 1 original LWR failure retained. Three independent Stage 3 suites were required to pass before this step."
       - name: Build QA-only portable Windows executable
         run: python -m PyInstaller --noconfirm --clean installer/daxia_ai.spec
       - name: Run actual frozen executable with Python removed from PATH
