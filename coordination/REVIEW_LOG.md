@@ -95,3 +95,14 @@ Get-Content: Cannot find path 'C:\Users\Administrator\Documents\ChatGPT\数据�
 ### REVIEW-R4-20261231-005
 
 - DA-003 范围 / PARTIAL（无单独登记 Bug）。frozen_binary_evidence.json `ce23be9d98d73c3a088b33ac46cdbaa458ee68fcb06b872d7f6912e6e56a6d9d`。独立核对 DaxiaAI.exe 85292741 字节，SHA256 `6a4fd7f75c4053c8ba3374ac8fcc4258452f12605f0688d8c39de6757a10b423` 与记录一致。clean_machine_without_python=false。需同哈希实体无 Python Windows 启动、原生 GUI 买卖撤单、重启账本恢复及旧库隔离证据。
+
+
+### REVIEW-R4-20261231-901
+
+- 2026-12-31 GPT 按岗位分工独立复核，非各岗分别签字。integration/v3.6-r4-20261230 HEAD 与基准均为 53ee62805e8380439241b1a5d31acd5ec929adc2。无交付包，SHA256 不适用。未跑完整回归。
+- DA-001 / BUG-R4-004 P0 BLOCKED。daxia/symbol_identity.py:35–91。Windows Python 3.12.10 提取原两个函数，注入同等短码正则及简化提示字符串，用 SQLite :memory: 独立试验。CN 日线 1 与 000001 同日 2026-01-05，OHLCV 分别 (1,2,1,1,100)/(1,2,1,2,100)，主表另有 000002。输出 blocked 键依次为 [000001,1]，短码日期改至次日后 [1]，再加 metadata scope=AUDIT_ONLY 后 [000001,000002,1]。无持久隔离表且无重叠时六位码未被此函数拦截，不能据此认定真实数据已泄漏。要求 dot 提交72项逐键隔离表、迁移前后及重启后扫描排除差集，覆盖无重叠情形。禁止合并、改码、放行。
+- DA-001 / BUG-R4-003 P1 BLOCKED。上述第三例验证样本全拦截，daxia/market_data.py:122–123 拒绝审计库 CSV 导入。要求64项逐证券身份来源、原始 OHLCV、单位、复权、缺口与23543条对账及哈希，保持生产排除。
+- DA-001 / BUG-R4-001 P1 BLOCKED。静查 daxia/market_fetch.py:157–186,364–378，有复权与限流处理。未实测账号或复现429。需供应商授权、20标的脱敏请求日志、原始与转换后日线及覆盖和复权对账。
+- DA-002 / BUG-R4-002 P1 BLOCKED。tests/test_param_sensitivity.py:28–53 和 .github/workflows/r4-windows-qa.yml:124–130。解析 CI 预期失败字符串，按 n=9/12/14/16/18 得 11/0/10/0/0，独立复算两邻域差值均10，容限5，两项均 false。未重跑指标。首项失败会跳过第二项及距离单调性检查。保留原断言，另跑距离测试，提交逐周信号差异、原始日志与真实历史样本内外验证。14仅候选。
+- DA-003 Windows BLOCKED。工作流:40,70–76 配置 Python 3.11 调用源码测试。303 所报自检异常待独立复现及 GPT 定级。需无 Python 实机启动、GUI 买卖撤单、冻结恢复与重启账本核对证据。
+- 生产授权 NO。未关闭 Bug，待 dot 补证、岗位复验及 GPT 终裁。
