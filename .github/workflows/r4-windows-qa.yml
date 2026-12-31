@@ -82,6 +82,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           New-Item -ItemType Directory -Path r4-windows-evidence -Force | Out-Null
           $env:PYTHONPATH = $env:GITHUB_WORKSPACE
+          $env:PYTHONIOENCODING = "utf-8"
           python -u tests/test_volume_standard_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/stage3-volume-test.log
           if ($LASTEXITCODE -ne 0) { throw "Stage-3 volume candidate failed" }
           python -u tests/test_adjustment_versions_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/stage3-adjustment-test.log
