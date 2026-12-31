@@ -212,3 +212,23 @@ jobs:
           name: DaxiaAI-R4-Windows-Portable-QA-${{ github.sha }}
           path: r4-windows-portable-qa/
           if-no-files-found: error
+      - name: Verify three independent Windows Tk processes and capture native GUI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:PYTHONPATH = $env:GITHUB_WORKSPACE
+          $env:PYTHONIOENCODING = "utf-8"
+          python -m pip install "Pillow>=11.2.1,<14"
+          if ($LASTEXITCODE -ne 0) { throw "QA-only Pillow install failed" }
+          python -u tests/test_paper_process_restart_r4.py --mode windows-capture --output r4-windows-evidence/paper-process-gui 2>&1 | Tee-Object -FilePath r4-windows-evidence/paper-process-gui.log
+          if ($LASTEXITCODE -ne 0) { throw "Native process restart or actual GUI screen capture failed" }
+      - name: Preserve native process and screenshot artifacts (including failures)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DaxiaAI-R4-Windows-Paper-Process-QA-${{ github.sha }}
+          path: |
+            r4-windows-evidence/paper-process-gui/
+            r4-windows-evidence/paper-process-gui.log
+          if-no-files-found: warn
