@@ -1,5 +1,6 @@
 import json, sqlite3, sys, tempfile
 from pathlib import Path
+from contextlib import closing
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +21,7 @@ CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
 def test_migration_idempotency_guards_and_boundaries():
     with tempfile.TemporaryDirectory() as tmp:
         db = Path(tmp) / "legacy_obs.sqlite"
-        with sqlite3.connect(db) as con:
+        with closing(sqlite3.connect(db)) as con, con:
             con.execute("""CREATE TABLE stock_tracking(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 market TEXT NOT NULL, symbol TEXT NOT NULL,

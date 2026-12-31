@@ -97,6 +97,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $env:PYTHONPATH = $env:GITHUB_WORKSPACE
           $env:PYTHONIOENCODING = "utf-8"
+          $env:PYTHONUTF8 = "1"
           $logs = "r4-windows-evidence/full-regression"
           New-Item -ItemType Directory -Path $logs -Force | Out-Null
           $scripts = @(
