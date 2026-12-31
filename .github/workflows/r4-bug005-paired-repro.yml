@@ -1,0 +1,66 @@
+name: BUG-R4-005 paired frozen repro (QA-only)
+"on":
+  push:
+    branches: ["qa/bug-r4-005-paired-frozen-repro"]
+    paths:
+      - ".github/workflows/r4-bug005-paired-repro.yml"
+      - "qa/run-paired-r4-005.ps1"
+permissions:
+  actions: read
+  contents: read
+jobs:
+  paired:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch exact existing artifact without rebuilding
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = '53ee62805e8380439241b1a5d31acd5ec929adc2'
+          $artifactId = 18308206086
+          $runId = 52910954698
+          $want = '9dab98733d9a22b5d2009fb0834be508c7996d95494e909b740947e377cb935e'
+          $headers = @{Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json"; "X-GitHub-Api-Version" = "2022-11-28"}
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$artifactId"
+          $m = Invoke-RestMethod -Uri $url -Headers $headers
+          if ($m.id -ne $artifactId -or $m.workflow_run.id -ne $runId -or $m.workflow_run.head_sha -ne $base -or $m.expired) {
+            throw 'Source artifact metadata mismatch.'
+          }
+          if ($m.digest -and $m.digest -ne "sha256:$want") {throw 'Artifact metadata digest mismatch.'}
+          $zip = Join-Path $env:RUNNER_TEMP 'r4-005-exact-artifact.zip'
+          & curl.exe --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --max-time 600 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "$url/zip" --output $zip
+          if ($LASTEXITCODE -ne 0) {throw 'Artifact download failed.'}
+          $got=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($got -ne $want -or (Get-Item -LiteralPath $zip).Length -ne 84428197) {throw 'Original artifact ZIP digest or length mismatch.'}
+          $source = Join-Path $env:RUNNER_TEMP 'r4-005-exact-artifact'
+          if (Test-Path -LiteralPath $source) {throw 'Source exists, refusing stale artifact.'}
+          Expand-Archive -LiteralPath $zip -DestinationPath $source
+          $sourceReport = [ordered]@{artifact_id=$artifactId;original_run_id=$runId;original_head_sha=$base;source_zip_sha256=$got;source_zip_bytes=(Get-Item -LiteralPath $zip).Length; scope='windows-ci; exact previously-built artifact, no rebuild'; qa_commit=$env:GITHUB_SHA}
+          $sourceReport | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'source-artifact.json') -Encoding UTF8
+      - name: Same binary, normal CMD and restricted PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:RUNNER_TEMP 'r4-005-exact-artifact'
+          $out = Join-Path $env:RUNNER_TEMP "r4-005-paired-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          & pwsh -NoProfile -File "./qa/run-paired-r4-005.ps1" -PortableSource $source -OutputRoot $out -TimeoutSeconds 900 -HostScope windows-ci
+          $rc=$LASTEXITCODE
+          $evidence = Join-Path $out 'evidence'
+          if (Test-Path -LiteralPath $evidence) {
+            Copy-Item -LiteralPath $evidence -Destination (Join-Path $env:GITHUB_WORKSPACE 'paired-evidence') -Recurse
+          }
+          if ($rc -ne 0) {throw "Paired harness returned $rc; inspect artifact, not proof of failure if no report."}
+      - name: Preserve logs even when tests fail
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BUG-R4-005-paired-exact-53ee628-evidence
+          path: |
+            source-artifact.json
+            paired-evidence/
+          if-no-files-found: warn
+
