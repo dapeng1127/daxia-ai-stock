@@ -7,7 +7,17 @@ on:
       - ".github/workflows/r4-windows-qa.yml"
       - "daxia/diagnostics.py"
       - "daxia/market_fetch.py"
+      - "daxia/market_data.py"
+      - "daxia/observer.py"
+      - "daxia/symbol_identity.py"
+      - "daxia/db_migration_r4.py"
+      - "tests/test_db_migration_r4.py"
       - "daxia/desktop.py"
+      - "daxia/paper_gui.py"
+      - "main.py"
+      - "daxia/portable_qa.py"
+      - "tests/test_portable_qa_paths_r4.py"
+      - "tests/test_paper_gui_r4.py"
       - "tests/test_market_rate_limit_resume_r4.py"
       - "tests/test_market_batch_size_r4.py"
       - "daxia/trading_calendar.py"
@@ -51,6 +61,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Yahoo throttle contract failed" }
           python -u tests/test_market_batch_size_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/market-batch-size-test.log
           if ($LASTEXITCODE -ne 0) { throw "Expanded batch contract failed" }
+      - name: Verify simulated trading desktop contracts and native Tk on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Path r4-windows-evidence -Force | Out-Null
+          python -u tests/test_db_migration_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/db-migration-synthetic-test.log
+          if ($LASTEXITCODE -ne 0) { throw "DB migration synthetic contract failed" }
+          python -u tests/test_portable_qa_paths_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/portable-path-source-test.log
+          if ($LASTEXITCODE -ne 0) { throw "QA portable source path contract failed" }
+          python -u tests/test_paper_gui_r4.py 2>&1 | Tee-Object -FilePath r4-windows-evidence/paper-gui-synthetic-test.log
+          if ($LASTEXITCODE -ne 0) { throw "Paper GUI synthetic contract failed" }
+          python -u tests/test_paper_gui_r4.py --native 2>&1 | Tee-Object -FilePath r4-windows-evidence/paper-gui-native-tk-test.log
+          if ($LASTEXITCODE -ne 0) { throw "Paper GUI native Windows Tk test failed" }
       - name: Build QA-only portable Windows executable
         run: python -m PyInstaller --noconfirm --clean installer/daxia_ai.spec
       - name: Run actual frozen executable with Python removed from PATH
@@ -98,6 +122,54 @@ jobs:
               $env:PYTHONHOME = $oldPythonHome
               $env:PYTHONPATH = $oldPythonPath
           }
+      - name: Run frozen marked portable with an ambient legacy data directory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $evidence = Join-Path $env:GITHUB_WORKSPACE "r4-windows-evidence"
+          $portable = Join-Path $env:RUNNER_TEMP "r4-qa-marked-${{ github.run_id }}-${{ github.run_attempt }}"
+          $ambient = Join-Path $env:RUNNER_TEMP "r4-ambient-legacy-${{ github.run_id }}-${{ github.run_attempt }}"
+          New-Item -ItemType Directory -Path $portable,$ambient | Out-Null
+          New-Item -ItemType Directory -Path (Join-Path $ambient "DaxiaAI") | Out-Null
+          Copy-Item dist/DaxiaAI.exe -Destination $portable
+          $exe = Join-Path $portable "DaxiaAI.exe"
+          Set-Content -Encoding ascii (Join-Path $portable "BUILD_SHA") $env:GITHUB_SHA
+          $sentinel = Join-Path $ambient "DaxiaAI/legacy-sentinel.txt"
+          Set-Content -Encoding ascii $sentinel "Keep this existing legacy data"
+          $sentinelHash = (Get-FileHash -Algorithm SHA256 $sentinel).Hash
+          $oldPath = $env:PATH
+          $oldLocalAppData = $env:LOCALAPPDATA
+          $oldPythonHome = $env:PYTHONHOME
+          $oldPythonPath = $env:PYTHONPATH
+          try {
+              $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+              Remove-Item Env:PYTHONHOME,Env:PYTHONPATH -ErrorAction SilentlyContinue
+              $env:LOCALAPPDATA = $ambient
+              $p = Start-Process -FilePath $exe -ArgumentList "--self-test" -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "Marked portable self-test failed: $($p.ExitCode)" }
+              $report = Join-Path $portable "R4-Test-Data/DaxiaAI/self_test_report.json"
+              if (!(Test-Path $report)) { throw "Missing portable-local self-test report" }
+              if (Test-Path (Join-Path $ambient "DaxiaAI/self_test_report.json")) { throw "Wrote to ambient legacy data directory" }
+              if ((Get-FileHash -Algorithm SHA256 $sentinel).Hash -ne $sentinelHash) { throw "Ambient legacy sentinel changed" }
+              $parsed = Get-Content $report -Raw | ConvertFrom-Json
+              if (!$parsed.ok -or !$parsed.frozen) { throw "Marked portable frozen checks failed" }
+              Copy-Item $report (Join-Path $evidence "marked_portable_self_test_report.json")
+              @{
+                  commit = $env:GITHUB_SHA
+                  marker = (Get-Content (Join-Path $portable "BUILD_SHA") -Raw).Trim()
+                  executable_sha256 = (Get-FileHash -Algorithm SHA256 $exe).Hash
+                  marked_portable_report_exists = $true
+                  ambient_report_absent = $true
+                  ambient_sentinel_unchanged = $true
+                  exit_code = $p.ExitCode
+                  scope = "Actual frozen Windows QA entry point; not physical user's PC or GUI interaction"
+              } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $evidence "marked_portable_path_evidence.json")
+          } finally {
+              $env:PATH = $oldPath
+              $env:LOCALAPPDATA = $oldLocalAppData
+              $env:PYTHONHOME = $oldPythonHome
+              $env:PYTHONPATH = $oldPythonPath
+          }
       - name: Preserve QA evidence (not a release)
         if: always()
         uses: actions/upload-artifact@v4
@@ -114,6 +186,8 @@ jobs:
           $p = "r4-windows-portable-qa"
           New-Item -ItemType Directory -Path $p -Force | Out-Null
           Copy-Item dist/DaxiaAI.exe,config.json,VERSION -Destination $p
+          if ($env:GITHUB_SHA -notmatch "^[0-9a-f]{40}$") { throw "Missing exact build commit" }
+          Set-Content -Encoding ascii (Join-Path $p "BUILD_SHA") $env:GITHUB_SHA
           Copy-Item r4-windows-evidence/frozen_binary_evidence.json,r4-windows-evidence/self_test_report.json -Destination $p
           (Get-ChildItem $p -File | ForEach-Object { 
             "$( (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower() )  $($_.Name)"

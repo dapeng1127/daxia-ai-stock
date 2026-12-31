@@ -12,7 +12,7 @@ import re
 import pandas as pd
 
 from daxia.market_data import connect, import_csv
-from daxia.symbol_identity import legacy_identity_gate
+from daxia.symbol_identity import legacy_identity_gate, is_audit_only, AUDIT_ONLY_MESSAGE
 
 
 # Honor Eastmoney's advised cooldown rather than retrying the same
@@ -289,6 +289,18 @@ def update_existing_symbols(db_path: str, lookback_days: int = 7, pause_seconds:
     Incrementally update symbols already present in symbol_master.
     It intentionally does not claim to discover the complete global listed universe.
     """
+    con = connect(db_path)
+    try:
+        if is_audit_only(con):
+            return {
+                "symbols": 0, "updated_symbols": 0, "rows_inserted": 0,
+                "rows_replaced": 0, "errors": [], "attempted_symbols": 0,
+                "deferred_symbols": 0, "failed_symbols": 0, "retried_symbols": 0,
+                "paused": False, "cooldown_seconds": 0,
+                "message": AUDIT_ONLY_MESSAGE,
+            }
+    finally:
+        con.close()
     symbols = _symbols(db_path)
     if market_filter:
         market_filter = market_filter.strip().upper()
@@ -479,6 +491,12 @@ def discover_and_register_symbols(db_path: str, market: str) -> dict:
     market = str(market).strip().upper()
     if market not in {"CN", "US", "HK"}:
         raise ValueError("市场筛选仅支持 CN/US/HK")
+    con = connect(db_path)
+    try:
+        if is_audit_only(con):
+            raise ValueError(AUDIT_ONLY_MESSAGE + "；禁止发现登记")
+    finally:
+        con.close()
     if market == "CN":
         import akshare as ak
         # A failed exchange constituent request can invalidate the aggregate.

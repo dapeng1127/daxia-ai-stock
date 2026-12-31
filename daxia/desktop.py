@@ -1,5 +1,5 @@
 from __future__ import annotations
-import sys, json, threading, shutil, traceback
+import sys, json, threading, shutil, traceback, re
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog, simpledialog
@@ -29,6 +29,26 @@ def read_app_version(base, cfg):
     return str(cfg.get("version", "3.5.0"))
 
 
+def read_build_sha(base):
+    """Optional QA build label, not independent proof of EXE identity."""
+    try:
+        with (base / "BUILD_SHA").open("rb") as fp:
+            value = fp.read(43)
+        if re.fullmatch(rb"[0-9a-fA-F]{40}(?:\r?\n)?", value):
+            return value[:40].decode("ascii").lower()
+    except OSError:
+        pass
+    return None
+
+
+def display_app_version(base, cfg):
+    version = read_app_version(base, cfg)
+    sha = read_build_sha(base)
+    if sha:
+        return f"R4 QA {sha[:7]}（基础版本 V{version}；构建标记）"
+    return f"V{version}（构建未识别）"
+
+
 def main():
     from daxia.scanner import load_config, scan_market
     from daxia.alerts import run_alerts
@@ -46,10 +66,10 @@ def main():
     cfg["alerts"]["database"] = str(user_data / "alerts.sqlite3")
     cfg["observation_pool"]["database"] = str(user_data / "observation_pool.sqlite3")
     cfg["fundamentals"]["file"] = str(user_data / "fundamentals.csv")
-    version = read_app_version(base, cfg)
+    version = display_app_version(base, cfg)
 
     root = tk.Tk()
-    root.title(f"大侠AI A股+美股选股系统 V{version}（技术面试用版）")
+    root.title(f"大侠AI A股+美股选股系统 {version}（技术面试用版）")
     root.geometry("1180x740")
     root.minsize(960, 620)
     style = ttk.Style()
@@ -58,7 +78,7 @@ def main():
     top = ttk.Frame(root, padding=12)
     top.pack(fill="x")
     ttk.Label(top, text="大侠AI A股 + 美股选股系统", font=("Microsoft YaHei UI", 18, "bold")).pack(side="left")
-    ttk.Label(top, text=f"V{version}  A股 + 美股行情与技术面观察工作台", font=("Microsoft YaHei UI", 10)).pack(side="left", padx=18)
+    ttk.Label(top, text=f"{version}  A股 + 美股行情与技术面观察工作台", font=("Microsoft YaHei UI", 10)).pack(side="left", padx=18)
 
     bar = ttk.Frame(root, padding=(12, 0, 12, 8))
     bar.pack(fill="x")
@@ -460,6 +480,23 @@ def main():
         messagebox.showinfo("导出完成", f"观察池和历史记录已导出到：{user_data / 'exports'}\n"
                            "异常历史见 identity_quarantine_ARCHIVE_ONLY.csv。RAW_ARCHIVE_ONLY 文件保留原记录，仅供核验，不是有效信号。")
 
+    # Paper trading is opened lazily and uses its own SQLite file.  It never
+    # participates in the observation-pool refresh, scans, or provider requests.
+    paper_workspace = None
+
+    def open_paper_workspace():
+        nonlocal paper_workspace
+        try:
+            if paper_workspace is not None and paper_workspace.window.winfo_exists():
+                paper_workspace.window.lift()
+                paper_workspace.window.focus_set()
+                return
+            from daxia.paper_gui import PaperTradingWindow
+            paper_workspace = PaperTradingWindow(root, user_data, cfg)
+        except Exception as exc:
+            messagebox.showerror("无法打开模拟交易", f"{type(exc).__name__}: {exc}")
+
+    ttk.Button(bottom, text="模拟交易（仅虚拟）", command=open_paper_workspace).pack(side="left", padx=4)
     ttk.Button(bottom, text="刷新观察池", command=refresh).pack(side="left", padx=4)
     ttk.Button(bottom, text="导入行情CSV", command=import_csv).pack(side="left", padx=4)
     ttk.Button(bottom, text="导入基本面CSV", command=import_fundamentals).pack(side="left", padx=4)

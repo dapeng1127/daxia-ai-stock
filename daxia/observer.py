@@ -206,6 +206,16 @@ def export_pool(path,outdir,market_db_path=None):
     return pool,history
 
 
+def _storage_date_identity(market, symbol, value):
+    """Validate caller-supplied observation keys/dates before opening the DB."""
+    if market == "CN" and not valid_cn_code(symbol):
+        raise ValueError("观察池A股代码非6位，拒绝写入")
+    day = valid_asof(value)
+    if day is None:
+        raise ValueError("观察池缺少有效日期，拒绝写入")
+    return day
+
+
 def lock_annual_pattern(
     path: str | Path,
     market: str,
@@ -224,6 +234,7 @@ def lock_annual_pattern(
     ap = cfg.get("annual_observation_pool", {})
     tier = str(ap.get("default_tier_annual", "SCARCE_ANNUAL"))
     market, symbol = market.upper(), symbol.upper()
+    pattern_date = _storage_date_identity(market, symbol, pattern_date)
 
     con = connect(path)
     try:
@@ -307,6 +318,7 @@ def register_quarterly_pattern(
     if not is_confirmed:
         return {"ok": False, "reason": "forming_quarterly_pattern_ignored"}
     market, symbol = market.upper(), symbol.upper()
+    pattern_date = _storage_date_identity(market, symbol, pattern_date)
     bonus = 50 if is_consecutive else 20
     score = 85 if is_consecutive else 70
 
@@ -402,6 +414,7 @@ def record_watch_stage(
     if st not in allowed:
         raise ValueError(f"Unsupported watch stage: {stage!r}. Allowed: {sorted(allowed)}")
     market, symbol = market.upper(), symbol.upper()
+    asof = _storage_date_identity(market, symbol, asof)
     con = connect(path)
     try:
         row = con.execute(

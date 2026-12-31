@@ -29,6 +29,19 @@ def valid_asof(value):
     return None
 
 
+AUDIT_ONLY_MESSAGE = "R4迁移审计候选，外部证券身份核验未完成；禁止普通扫描及更新"
+
+
+def is_audit_only(conn):
+    """Only migration staging databases carry this marker; normal DBs unchanged."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND "
+                        "name='r4_migration_metadata'").fetchone():
+        return False
+    metadata = dict(conn.execute("SELECT key,value FROM r4_migration_metadata"))
+    return (metadata.get("scope") == "AUDIT_ONLY" or
+            metadata.get("external_identity_status") == "PENDING_DATA_AI_VALIDATION")
+
+
 def legacy_identity_gate(conn):
     """Return (blocked reason by exact key, possible aliases), without modifying rows."""
     bad = conn.execute(
@@ -59,6 +72,22 @@ def legacy_identity_gate(conn):
                 reason = f"可能短码 {short} 与 {canonical} 同日OHLC/量冲突；两组原档保留，待核验"
                 blocked[("CN", short)] = reason
                 blocked[("CN", canonical)] = reason
+    # A migrated audit candidate may have moved inconsistent rows out of the
+    # operational tables. Keep their unresolved identity gate persistent; a
+    # subsequent directory update is not proof that historic conflicts resolved.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND "
+                    "name='r4_migration_identity_quarantine'").fetchone():
+        for market, symbol, reason in conn.execute(
+                "SELECT market,symbol,reason FROM r4_migration_identity_quarantine"):
+            blocked[(market, symbol)] = reason
+    # The audit migration is deliberately not an operational securities list.
+    # No automated approval or unlocking path exists. A regular DB has no
+    # migration metadata table and retains prior semantics.
+    if is_audit_only(conn):
+        for market, symbol in conn.execute(
+                "SELECT market,symbol FROM symbol_master "
+                "UNION SELECT DISTINCT market,symbol FROM daily_bars"):
+            blocked.setdefault((market, symbol), AUDIT_ONLY_MESSAGE)
     return blocked, aliases
 
 

@@ -3,7 +3,7 @@ import sqlite3
 from pathlib import Path
 import pandas as pd
 import numpy as np
-from daxia.symbol_identity import valid_cn_code, legacy_identity_gate, incoming_alias_conflict, SHORT_CODE, BAR_FIELDS
+from daxia.symbol_identity import valid_cn_code, legacy_identity_gate, incoming_alias_conflict, SHORT_CODE, BAR_FIELDS, is_audit_only, AUDIT_ONLY_MESSAGE
 
 REQUIRED = ["date", "symbol", "market", "open", "high", "low", "close", "volume"]
 OPTIONAL = ["turnover", "currency", "adjustment", "source"]
@@ -119,6 +119,8 @@ def import_csv(csv_path, db_path):
         # Gate and inserts form one transaction; no concurrent short/exact
         # import can slip in between inspection and update.
         con.execute("BEGIN IMMEDIATE")
+        if is_audit_only(con):
+            raise ValueError(AUDIT_ONLY_MESSAGE + "；禁止CSV导入")
         blocked, aliases = legacy_identity_gate(con)
         blocked_rows = []
         # Determine all conflicts up front; if one incoming day conflicts,
