@@ -1,4 +1,5 @@
 """Synthetic data only: date storage regression and immutable migration contract."""
+from contextlib import closing
 from datetime import date
 import hashlib
 import json
@@ -50,7 +51,7 @@ def date_guard_tests(tmp):
     O.lock_annual_pattern(db,"CN","000011","FIXTURE",date(2025,12,31),10,CFG)
     O.register_quarterly_pattern(db,"CN","000011","FIXTURE",pd.Timestamp("2026-06-30"))
     O.record_watch_stage(db,"CN","000011",date(2026,7,1),"WAIT_DAILY_KISS")
-    with sqlite3.connect(db) as c:
+    with closing(sqlite3.connect(db)) as c, c:
         actual=c.execute("SELECT first_seen,last_seen,typeof(first_seen),typeof(last_seen) FROM stock_tracking").fetchone()
         assert actual==("2025-12-31","2026-07-01","text","text"),actual
         hist=c.execute("SELECT asof,typeof(asof) FROM status_history ORDER BY id").fetchall()
@@ -62,29 +63,28 @@ def date_guard_tests(tmp):
 
 def make_legacy(src):
     src.mkdir()
-    c=M.connect(src/FILES[0])
-    for m,s,n in [("CN","59",None),("CN","000059","CONFLICT"),
-                  ("CN","000031",None),("CN","000011","NAMED FIXTURE"),
-                  ("US","ABCD","US FIXTURE")]:
-        c.execute("INSERT INTO symbol_master(market,symbol,company_name,currency,active) VALUES(?,?,?,?,1)",
-                  (m,s,n,"CNY" if m=="CN" else "USD"))
-    for symbol,day,p in [("59","2026-06-30",10),("000059","2026-06-30",20),
-                         ("000031","2026-06-30",30),("000011","2026-06-30",40),
-                         ("000011","invalid date",40)]:
-        insert_bar(c,symbol,day,p)
-    c.execute("INSERT INTO import_log(filename,rows_received) VALUES('synthetic',5)")
-    c.commit();c.close()
-    pool=O.connect(src/FILES[1]);bad="<bound method NDFrame.asof>"
-    pool.execute("INSERT INTO stock_tracking(market,symbol,first_seen,last_seen,current_status,score) VALUES(?,?,?,?,?,?)",
-                 ("CN","000011",bad,bad,"TECHNICAL_SIGNAL",99))
-    pool.execute("INSERT INTO status_history(market,symbol,asof,new_status,score) VALUES(?,?,?,?,?)",
-                 ("CN","000011",bad,"TECHNICAL_SIGNAL",99))
-    pool.commit();pool.close()
-    alert=A.connect_alerts(src/FILES[2]);cur=alert.execute(
-        "INSERT INTO signal_events(market,symbol,signal_date,signal_type,score,status) VALUES(?,?,?,?,?,?)",
-        ("CN","000011",bad,"FIXTURE",99,"TECHNICAL_SIGNAL"))
-    alert.execute("INSERT INTO notification_log(event_id,channel,status) VALUES(?,?,?)",(cur.lastrowid,"email","disabled"))
-    alert.commit();alert.close()
+    with closing(M.connect(src/FILES[0])) as c, c:
+        for m,s,n in [("CN","59",None),("CN","000059","CONFLICT"),
+                      ("CN","000031",None),("CN","000011","NAMED FIXTURE"),
+                      ("US","ABCD","US FIXTURE")]:
+            c.execute("INSERT INTO symbol_master(market,symbol,company_name,currency,active) VALUES(?,?,?,?,1)",
+                      (m,s,n,"CNY" if m=="CN" else "USD"))
+        for symbol,day,p in [("59","2026-06-30",10),("000059","2026-06-30",20),
+                             ("000031","2026-06-30",30),("000011","2026-06-30",40),
+                             ("000011","invalid date",40)]:
+            insert_bar(c,symbol,day,p)
+        c.execute("INSERT INTO import_log(filename,rows_received) VALUES('synthetic',5)")
+    with closing(O.connect(src/FILES[1])) as pool, pool:
+        bad="<bound method NDFrame.asof>"
+        pool.execute("INSERT INTO stock_tracking(market,symbol,first_seen,last_seen,current_status,score) VALUES(?,?,?,?,?,?)",
+                     ("CN","000011",bad,bad,"TECHNICAL_SIGNAL",99))
+        pool.execute("INSERT INTO status_history(market,symbol,asof,new_status,score) VALUES(?,?,?,?,?)",
+                     ("CN","000011",bad,"TECHNICAL_SIGNAL",99))
+    with closing(A.connect_alerts(src/FILES[2])) as alert, alert:
+        cur=alert.execute(
+            "INSERT INTO signal_events(market,symbol,signal_date,signal_type,score,status) VALUES(?,?,?,?,?,?)",
+            ("CN","000011",bad,"FIXTURE",99,"TECHNICAL_SIGNAL"))
+        alert.execute("INSERT INTO notification_log(event_id,channel,status) VALUES(?,?,?)",(cur.lastrowid,"email","disabled"))
 
 def migration_tests(tmp):
     old=tmp/"legacy";new=tmp/"new"
@@ -99,7 +99,7 @@ def migration_tests(tmp):
     assert s["candidate_observations"]==s["candidate_alerts"]==s["candidate_notifications"]==0
     assert (new/"AUDIT_ONLY.txt").exists() and not (new/"INCOMPLETE_DO_NOT_USE.txt").exists()
     assert {name:sha256_file(old/name) for name in FILES}==before
-    with sqlite3.connect(new/"migration_ledger.sqlite3") as c:
+    with closing(sqlite3.connect(new/"migration_ledger.sqlite3")) as c, c:
         # All user rows (including old derived alerts and import logs) have a disposition.
         assert c.execute("SELECT COUNT(*) FROM row_disposition").fetchone()==(15,)
         assert sum(s["source_counts"].values())==15
@@ -107,21 +107,21 @@ def migration_tests(tmp):
         assert c.execute("SELECT COUNT(*) FROM row_disposition WHERE disposition='LEGACY_ARCHIVE_ONLY'").fetchone()==(5,)
         assert c.execute("SELECT COUNT(*) FROM row_disposition WHERE disposition='STAGED_EXTERNAL_IDENTITY_PENDING'").fetchone()==(3,)
         # Original row hash can be reproduced from the immutable source by exact key.
-        master=sqlite3.connect(old/FILES[0]);master.row_factory=sqlite3.Row
-        raw=dict(master.execute("SELECT * FROM symbol_master WHERE market='CN' AND symbol='59'").fetchone());master.close()
+        with closing(sqlite3.connect(old/FILES[0])) as master, master:
+            master.row_factory=sqlite3.Row
+            raw=dict(master.execute("SELECT * FROM symbol_master WHERE market='CN' AND symbol='59'").fetchone())
         h=hashlib.sha256(json.dumps(raw,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
         assert c.execute("SELECT source_row_sha256 FROM row_disposition WHERE source_table='symbol_master' AND source_key_json=?",
                          (json.dumps(["CN","59"],separators=(",",":")),)).fetchone()==(h,)
     # Read the staging database using production gate and test that discovery-like
     # registration cannot silently re-enable a quarantined identity.
     clone=tmp/"mutations.sqlite3";shutil.copyfile(new/FILES[0],clone)
-    con=M.connect(clone)
-    blocked,_=legacy_identity_gate(con)
-    assert set(blocked)=={("CN","59"),("CN","000059"),("CN","000031"),("CN","000011"),("US","ABCD")}
-    assert "OVERLAP_CONFLICT" in blocked[("CN","000059")]
-    assert "外部证券身份核验未完成" in blocked[("CN","000011")]
-    con.execute("INSERT INTO symbol_master(market,symbol,company_name,active) VALUES('CN','000059','RE-REGISTERED',1)")
-    con.commit();con.close()
+    with closing(M.connect(clone)) as con, con:
+        blocked,_=legacy_identity_gate(con)
+        assert set(blocked)=={("CN","59"),("CN","000059"),("CN","000031"),("CN","000011"),("US","ABCD")}
+        assert "OVERLAP_CONFLICT" in blocked[("CN","000059")]
+        assert "外部证券身份核验未完成" in blocked[("CN","000011")]
+        con.execute("INSERT INTO symbol_master(market,symbol,company_name,active) VALUES('CN','000059','RE-REGISTERED',1)")
     assert not F._symbols(str(clone)), "no operational update list while identities pending"
     frame=pd.DataFrame([dict(market="CN",symbol="000059",date="2026-07-01",
                              open=20,high=21,low=19,close=20,volume=100,source="SYNTHETIC")])
@@ -140,9 +140,8 @@ def migration_tests(tmp):
                                     max_symbols=100, resume_batch=True)
         assert t["attempted_symbols"]==0 and "外部证券身份核验未完成" in t["message"]
     # Even an externally inserted, unseen key cannot bypass the production gate.
-    con=M.connect(clone)
-    con.execute("INSERT INTO symbol_master(market,symbol,company_name) VALUES('CN','600999','UNVERIFIED')")
-    con.commit();con.close()
+    with closing(M.connect(clone)) as con, con:
+        con.execute("INSERT INTO symbol_master(market,symbol,company_name) VALUES('CN','600999','UNVERIFIED')")
     assert not F._symbols(str(clone)) and M.load_daily(clone).empty
     frozen_digests={name:sha256_file(new/name) for name in (*FILES,"migration_ledger.sqlite3")}
     assert frozen_digests==s["candidate_db_sha256"]
