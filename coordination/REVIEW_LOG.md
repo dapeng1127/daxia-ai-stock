@@ -106,3 +106,18 @@ Get-Content: Cannot find path 'C:\Users\Administrator\Documents\ChatGPT\数据�
 - DA-002 / BUG-R4-002 P1 BLOCKED。tests/test_param_sensitivity.py:28–53 和 .github/workflows/r4-windows-qa.yml:124–130。解析 CI 预期失败字符串，按 n=9/12/14/16/18 得 11/0/10/0/0，独立复算两邻域差值均10，容限5，两项均 false。未重跑指标。首项失败会跳过第二项及距离单调性检查。保留原断言，另跑距离测试，提交逐周信号差异、原始日志与真实历史样本内外验证。14仅候选。
 - DA-003 Windows BLOCKED。工作流:40,70–76 配置 Python 3.11 调用源码测试。303 所报自检异常待独立复现及 GPT 定级。需无 Python 实机启动、GUI 买卖撤单、冻结恢复与重启账本核对证据。
 - 生产授权 NO。未关闭 Bug，待 dot 补证、岗位复验及 GPT 终裁。
+
+
+### REVIEW-R4-20261231-303 — Bug registration update
+
+- Bug ID: `BUG-R4-005`
+- Reviewer: DA-003
+- Reviewed commit: `53ee62805e8380439241b1a5d31acd5ec929adc2`
+- Review submission commit: `c4cee0e43d25f1c482b14475bd37916cd1dbae30`
+- Result: `PARTIAL` for package integrity; `BLOCKED` for independent runtime acceptance.
+- Severity: `P1` (GPT triage based on inconsistent/unfinished self-test behavior; no evidence of ledger damage).
+- Evidence: portable ZIP SHA256 `96ded9ac561459f63d987a88c51c0a8af28bde2a4c94233859e4774ff1a8f3b8`; EXE SHA256 `6a4fd7f75c4053c8ba3374ac8fcc4258452f12605f0688d8c39de6757a10b423`; manifest 35/35 matched. Existing self-test report SHA256 `2c649229cb01aa53c6af806431df20a7319f1d5a5e7e832c595fafdc2ae526df`, 19 true / 0 false, but launch environment was not verified.
+- Independent restricted-PATH attempts: 2 started, 0 completed, both stopped by QA without a fresh report; 0 confirmed assertion failures. Cause remains unknown. A subsequent missing-report shell message was generated after intervention and is not a confirmed application crash.
+- Required from dot: reproduce with the exact same EXE hash in paired interactive isolated CMD and restricted-PATH runs, fresh data directories and a fixed documented timeout. Capture start/end timestamps, per-check progress, stdout/stderr, process exit code, window evidence, and newly generated self-test report. Identify the first divergence before proposing a minimal fix.
+- Re-test after fix: DA-003 independently repeats package hash verification, normal launch, restricted-PATH launch, clean Windows without Python, native Tk trading workflow, restart/ledger reconciliation, historical DB isolation, and AUDIT_ONLY exclusion.
+- Production authorization: `NO`. No code/config/database change or closure authorized by this review.
