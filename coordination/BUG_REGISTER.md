@@ -33,6 +33,11 @@ Initial baseline commit: `53ee62805e8380439241b1a5d31acd5ec929adc2`
 | BUG-R4-003 | 64 A-share securities remain unverified for identity and real OHLC provenance | P1 | 2026-12-31 / `53ee628` | DA-001 | dot (only for confirmed ingestion defects) | BLOCKED | Require per-security identity evidence, source OHLCV, adjustment basis, and coverage reconciliation | Pending |
 | BUG-R4-004 | 72 conflicting short/six-digit code candidates remain isolated | P0 | 2026-12-31 / `53ee628` | DA-001 | dot (only after approved remediation design) | BLOCKED | Do not merge, remap, or release without authoritative security-identity evidence and explicit approval | Pending |
 
+## Additional bug records
+
+
+| BUG-R4-005 | Windows frozen EXE self-test completion is inconsistent: existing report shows 19/19, but two independent restricted-PATH attempts did not complete or produce a fresh report; root cause unknown | P1 | 2026-12-31 / `53ee62805e8380439241b1a5d31acd5ec929adc2` | DA-003 | dot | IN_PROGRESS | Review `REVIEW-R4-20261231-303`; package SHA `96ded9ac561459f63d987a88c51c0a8af28bde2a4c94233859e4774ff1a8f3b8`; EXE SHA `6a4fd7f75c4053c8ba3374ac8fcc4258452f12605f0688d8c39de6757a10b423`. Reproduce same binary in interactive CMD and restricted PATH; capture full trace and fresh report before patching. | Pending |
+
 ## Required fields for every new record
 
 - Unique ID; concise title; severity; affected version and full Git SHA
