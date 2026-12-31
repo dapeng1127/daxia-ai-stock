@@ -68,3 +68,14 @@ Every submission must state:
 - Known algorithm failure: original LWR sensitivity assertion remains failing; DA-002 review required.
 - Windows CI/packaging evidence: reported passed for build and CI isolation; DA-003 must separately confirm physical clean-machine behavior.
 - Data restrictions: 64 A-share securities remain pending; 72 conflicting code candidates remain isolated.
+
+
+## Active Windows QA handoff — BUG-R4-005
+
+- GitHub issue: https://github.com/dapeng1127/daxia-ai-stock/issues/2
+- Specialist reviewer: DA-003
+- Fix/reproduction owner: dot
+- Severity/status: P1 / IN_PROGRESS
+- Baseline EXE SHA256: `6a4fd7f75c4053c8ba3374ac8fcc4258452f12605f0688d8c39de6757a10b423`
+- Required first action: reproduce paired interactive normal-PATH and restricted-PATH launches with the same binary in fresh directories; capture complete process evidence and a newly generated self-test report. Root cause must be established before patching.
+- After any minimal fix: submit exact SHA and logs to DA-003 for independent retest. GPT alone may close the bug.
